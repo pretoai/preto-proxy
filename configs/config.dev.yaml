@@ -1,0 +1,13 @@
+server:
+  env: development
+  log_level: debug
+
+postgres:
+  ssl_mode: disable
+
+clickhouse:
+  read_timeout: 60s
+
+proxy:
+  openai:
+    base_url: https://openai-mock.mock.beeceptor.com  # Beeceptor mock for development

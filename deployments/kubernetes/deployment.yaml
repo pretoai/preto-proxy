@@ -1,0 +1,151 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: preto-proxy
+  labels:
+    app: preto-proxy
+    version: v1
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: preto-proxy
+  template:
+    metadata:
+      labels:
+        app: preto-proxy
+        version: v1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      # Gap #13: 30s graceful shutdown
+      terminationGracePeriodSeconds: 30
+
+      containers:
+      - name: proxy
+        image: preto-proxy:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        - name: metrics
+          containerPort: 9090
+          protocol: TCP
+
+        env:
+        - name: PORT
+          value: "8080"
+        - name: METRICS_PORT
+          value: "9090"
+        - name: ENV
+          value: "production"
+        - name: LOG_LEVEL
+          value: "info"
+        - name: SHUTDOWN_TIMEOUT
+          value: "30s"
+
+        # PostgreSQL
+        - name: POSTGRES_HOST
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: postgres-host
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: postgres-user
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: postgres-password
+        - name: POSTGRES_DB
+          value: "preto"
+        - name: POSTGRES_SSL_MODE
+          value: "require"
+
+        # ClickHouse
+        - name: CLICKHOUSE_HOST
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: clickhouse-host
+        - name: CLICKHOUSE_PORT
+          value: "9000"
+        - name: CLICKHOUSE_USER
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: clickhouse-user
+        - name: CLICKHOUSE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: clickhouse-password
+        - name: CLICKHOUSE_DB
+          value: "preto"
+
+        # Redis
+        - name: REDIS_HOST
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: redis-host
+        - name: REDIS_PORT
+          value: "6379"
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: redis-password
+
+        # Encryption
+        - name: ENCRYPTION_KEY
+          valueFrom:
+            secretKeyRef:
+              name: preto-proxy-secrets
+              key: encryption-key
+
+        # OpenAI
+        - name: OPENAI_BASE_URL
+          value: "https://api.openai.com"
+
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "512Mi"
+            cpu: "1000m"
+
+        livenessProbe:
+          httpGet:
+            path: /live
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 2
+          failureThreshold: 3
+
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 2
+          failureThreshold: 3
+
+        # Graceful shutdown hook
+        lifecycle:
+          preStop:
+            exec:
+              command: ["/bin/sh", "-c", "sleep 5"]
+
+      restartPolicy: Always

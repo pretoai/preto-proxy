@@ -1,0 +1,40 @@
+# Gap #12: Two separate services - proxy and metrics
+
+---
+# Main proxy service
+apiVersion: v1
+kind: Service
+metadata:
+  name: preto-proxy
+  labels:
+    app: preto-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app: preto-proxy
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    protocol: TCP
+
+---
+# Metrics service (separate from proxy)
+apiVersion: v1
+kind: Service
+metadata:
+  name: preto-proxy-metrics
+  labels:
+    app: preto-proxy
+  annotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9090"
+spec:
+  type: ClusterIP
+  selector:
+    app: preto-proxy
+  ports:
+  - name: metrics
+    port: 9090
+    targetPort: 9090
+    protocol: TCP

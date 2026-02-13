@@ -1,0 +1,237 @@
+package config
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/spf13/viper"
+)
+
+// Config holds all application configuration
+type Config struct {
+	Server         ServerConfig         `mapstructure:"server"`
+	Postgres       PostgresConfig       `mapstructure:"postgres"`
+	ClickHouse     ClickHouseConfig     `mapstructure:"clickhouse"`
+	Redis          RedisConfig          `mapstructure:"redis"`
+	Proxy          ProxyConfig          `mapstructure:"proxy"`
+	RateLimit      RateLimitConfig      `mapstructure:"rate_limit"`
+	Logging        LoggingConfig        `mapstructure:"logging"`
+	CircuitBreaker CircuitBreakerConfig `mapstructure:"circuit_breaker"`
+	Encryption     EncryptionConfig     `mapstructure:"encryption"`
+}
+
+type ServerConfig struct {
+	Port            int           `mapstructure:"port"`
+	MetricsPort     int           `mapstructure:"metrics_port"`
+	Env             string        `mapstructure:"env"`
+	LogLevel        string        `mapstructure:"log_level"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
+}
+
+type PostgresConfig struct {
+	Host        string        `mapstructure:"host"`
+	Port        int           `mapstructure:"port"`
+	User        string        `mapstructure:"user"`
+	Password    string        `mapstructure:"password"`
+	Database    string        `mapstructure:"database"`
+	SSLMode     string        `mapstructure:"ssl_mode"`
+	MaxConns    int32         `mapstructure:"max_conns"`
+	MinConns    int32         `mapstructure:"min_conns"`
+	ConnTimeout time.Duration `mapstructure:"conn_timeout"`
+}
+
+type ClickHouseConfig struct {
+	Host         string        `mapstructure:"host"`
+	Port         int           `mapstructure:"port"`
+	User         string        `mapstructure:"user"`
+	Password     string        `mapstructure:"password"`
+	Database     string        `mapstructure:"database"`
+	MaxConns     int           `mapstructure:"max_conns"`
+	MaxIdleConns int           `mapstructure:"max_idle_conns"`
+	DialTimeout  time.Duration `mapstructure:"dial_timeout"`
+	ReadTimeout  time.Duration `mapstructure:"read_timeout"`
+}
+
+type RedisConfig struct {
+	Host         string        `mapstructure:"host"`
+	Port         int           `mapstructure:"port"`
+	Password     string        `mapstructure:"password"`
+	DB           int           `mapstructure:"db"`
+	MaxRetries   int           `mapstructure:"max_retries"`
+	PoolSize     int           `mapstructure:"pool_size"`
+	MinIdleConns int           `mapstructure:"min_idle_conns"`
+	PoolTimeout  time.Duration `mapstructure:"pool_timeout"`
+}
+
+type ProxyConfig struct {
+	OpenAI OpenAIConfig `mapstructure:"openai"`
+}
+
+type OpenAIConfig struct {
+	BaseURL            string          `mapstructure:"base_url"`
+	Timeout            TimeoutConfig   `mapstructure:"timeout"`
+	MaxIdleConns       int             `mapstructure:"max_idle_conns"`
+	MaxConnsPerHost    int             `mapstructure:"max_conns_per_host"`
+	IdleConnTimeout    time.Duration   `mapstructure:"idle_conn_timeout"`
+}
+
+type TimeoutConfig struct {
+	Connect time.Duration `mapstructure:"connect"`
+	Read    time.Duration `mapstructure:"read"`
+	Stream  time.Duration `mapstructure:"stream"`
+	Body    time.Duration `mapstructure:"body"`
+}
+
+type RateLimitConfig struct {
+	RequestsPerSecond int `mapstructure:"requests_per_second"`
+	Burst             int `mapstructure:"burst"`
+}
+
+type LoggingConfig struct {
+	ChannelSize  int           `mapstructure:"channel_size"`
+	BatchSize    int           `mapstructure:"batch_size"`
+	BatchTimeout time.Duration `mapstructure:"batch_timeout"`
+	WorkerCount  int           `mapstructure:"worker_count"`
+}
+
+type CircuitBreakerConfig struct {
+	Timeout          time.Duration `mapstructure:"timeout"`
+	MaxRequests      uint32        `mapstructure:"max_requests"`
+	Interval         time.Duration `mapstructure:"interval"`
+	FailureThreshold uint32        `mapstructure:"failure_threshold"`
+}
+
+type EncryptionConfig struct {
+	Key string `mapstructure:"key"`
+}
+
+// Load reads configuration from YAML file and environment variables
+func Load(configPath string) (*Config, error) {
+	v := viper.New()
+
+	// Set config file
+	if configPath != "" {
+		v.SetConfigFile(configPath)
+	} else {
+		v.SetConfigName("config")
+		v.SetConfigType("yaml")
+		v.AddConfigPath("./configs")
+		v.AddConfigPath("../configs")
+		v.AddConfigPath(".")
+	}
+
+	// Read config file
+	if err := v.ReadInConfig(); err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+
+	// Environment variable overrides
+	v.AutomaticEnv()
+	v.SetEnvPrefix("PRETO")
+
+	// Map environment variables to config keys
+	bindEnvVars(v)
+
+	var config Config
+	if err := v.Unmarshal(&config); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
+
+	// Validate config
+	if err := validate(&config); err != nil {
+		return nil, fmt.Errorf("config validation failed: %w", err)
+	}
+
+	return &config, nil
+}
+
+func bindEnvVars(v *viper.Viper) {
+	// Server
+	v.BindEnv("server.port", "PORT")
+	v.BindEnv("server.metrics_port", "METRICS_PORT")
+	v.BindEnv("server.env", "ENV")
+	v.BindEnv("server.log_level", "LOG_LEVEL")
+	v.BindEnv("server.shutdown_timeout", "SHUTDOWN_TIMEOUT")
+
+	// Postgres
+	v.BindEnv("postgres.host", "POSTGRES_HOST")
+	v.BindEnv("postgres.port", "POSTGRES_PORT")
+	v.BindEnv("postgres.user", "POSTGRES_USER")
+	v.BindEnv("postgres.password", "POSTGRES_PASSWORD")
+	v.BindEnv("postgres.database", "POSTGRES_DB")
+	v.BindEnv("postgres.ssl_mode", "POSTGRES_SSL_MODE")
+	v.BindEnv("postgres.max_conns", "POSTGRES_MAX_CONNS")
+	v.BindEnv("postgres.min_conns", "POSTGRES_MIN_CONNS")
+
+	// ClickHouse
+	v.BindEnv("clickhouse.host", "CLICKHOUSE_HOST")
+	v.BindEnv("clickhouse.port", "CLICKHOUSE_PORT")
+	v.BindEnv("clickhouse.user", "CLICKHOUSE_USER")
+	v.BindEnv("clickhouse.password", "CLICKHOUSE_PASSWORD")
+	v.BindEnv("clickhouse.database", "CLICKHOUSE_DB")
+	v.BindEnv("clickhouse.max_conns", "CLICKHOUSE_MAX_CONNS")
+	v.BindEnv("clickhouse.max_idle_conns", "CLICKHOUSE_MAX_IDLE_CONNS")
+
+	// Redis
+	v.BindEnv("redis.host", "REDIS_HOST")
+	v.BindEnv("redis.port", "REDIS_PORT")
+	v.BindEnv("redis.password", "REDIS_PASSWORD")
+	v.BindEnv("redis.db", "REDIS_DB")
+	v.BindEnv("redis.max_retries", "REDIS_MAX_RETRIES")
+	v.BindEnv("redis.pool_size", "REDIS_POOL_SIZE")
+
+	// Proxy
+	v.BindEnv("proxy.openai.base_url", "OPENAI_BASE_URL")
+	v.BindEnv("proxy.openai.timeout.connect", "OPENAI_TIMEOUT_CONNECT")
+	v.BindEnv("proxy.openai.timeout.read", "OPENAI_TIMEOUT_READ")
+	v.BindEnv("proxy.openai.timeout.stream", "OPENAI_TIMEOUT_STREAM")
+	v.BindEnv("proxy.openai.timeout.body", "OPENAI_TIMEOUT_BODY")
+	v.BindEnv("proxy.openai.max_idle_conns", "OPENAI_MAX_IDLE_CONNS")
+	v.BindEnv("proxy.openai.max_conns_per_host", "OPENAI_MAX_CONNS_PER_HOST")
+
+	// Rate Limit
+	v.BindEnv("rate_limit.requests_per_second", "RATE_LIMIT_REQUESTS_PER_SECOND")
+	v.BindEnv("rate_limit.burst", "RATE_LIMIT_BURST")
+
+	// Logging
+	v.BindEnv("logging.channel_size", "LOG_CHANNEL_SIZE")
+	v.BindEnv("logging.batch_size", "LOG_BATCH_SIZE")
+	v.BindEnv("logging.batch_timeout", "LOG_BATCH_TIMEOUT")
+	v.BindEnv("logging.worker_count", "LOG_WORKER_COUNT")
+
+	// Circuit Breaker
+	v.BindEnv("circuit_breaker.timeout", "CIRCUIT_BREAKER_TIMEOUT")
+	v.BindEnv("circuit_breaker.max_requests", "CIRCUIT_BREAKER_MAX_REQUESTS")
+	v.BindEnv("circuit_breaker.interval", "CIRCUIT_BREAKER_INTERVAL")
+
+	// Encryption
+	v.BindEnv("encryption.key", "ENCRYPTION_KEY")
+}
+
+func validate(cfg *Config) error {
+	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
+		return fmt.Errorf("invalid server port: %d", cfg.Server.Port)
+	}
+
+	if cfg.Server.MetricsPort <= 0 || cfg.Server.MetricsPort > 65535 {
+		return fmt.Errorf("invalid metrics port: %d", cfg.Server.MetricsPort)
+	}
+
+	if cfg.Postgres.Host == "" {
+		return fmt.Errorf("postgres host is required")
+	}
+
+	if cfg.ClickHouse.Host == "" {
+		return fmt.Errorf("clickhouse host is required")
+	}
+
+	if cfg.Redis.Host == "" {
+		return fmt.Errorf("redis host is required")
+	}
+
+	if len(cfg.Encryption.Key) != 32 {
+		return fmt.Errorf("encryption key must be exactly 32 characters")
+	}
+
+	return nil
+}

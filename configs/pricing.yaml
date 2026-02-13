@@ -1,0 +1,105 @@
+# OpenAI Pricing (USD per 1M tokens)
+# Last updated: February 2026
+# Source: https://openai.com/pricing
+
+models:
+  # GPT-4o models
+  - name: gpt-4o
+    normalized_name: gpt-4o
+    provider: openai
+    input_price_per_1m: 2.50
+    output_price_per_1m: 10.00
+
+  - name: gpt-4o-2024-11-20
+    normalized_name: gpt-4o
+    provider: openai
+    input_price_per_1m: 2.50
+    output_price_per_1m: 10.00
+
+  - name: gpt-4o-mini
+    normalized_name: gpt-4o-mini
+    provider: openai
+    input_price_per_1m: 0.15
+    output_price_per_1m: 0.60
+
+  - name: gpt-4o-mini-2024-07-18
+    normalized_name: gpt-4o-mini
+    provider: openai
+    input_price_per_1m: 0.15
+    output_price_per_1m: 0.60
+
+  # GPT-4 Turbo models
+  - name: gpt-4-turbo
+    normalized_name: gpt-4-turbo
+    provider: openai
+    input_price_per_1m: 10.00
+    output_price_per_1m: 30.00
+
+  - name: gpt-4-turbo-2024-04-09
+    normalized_name: gpt-4-turbo
+    provider: openai
+    input_price_per_1m: 10.00
+    output_price_per_1m: 30.00
+
+  - name: gpt-4-turbo-preview
+    normalized_name: gpt-4-turbo
+    provider: openai
+    input_price_per_1m: 10.00
+    output_price_per_1m: 30.00
+
+  # GPT-4 models
+  - name: gpt-4
+    normalized_name: gpt-4
+    provider: openai
+    input_price_per_1m: 30.00
+    output_price_per_1m: 60.00
+
+  - name: gpt-4-0613
+    normalized_name: gpt-4
+    provider: openai
+    input_price_per_1m: 30.00
+    output_price_per_1m: 60.00
+
+  # GPT-3.5 Turbo models
+  - name: gpt-3.5-turbo
+    normalized_name: gpt-3.5-turbo
+    provider: openai
+    input_price_per_1m: 0.50
+    output_price_per_1m: 1.50
+
+  - name: gpt-3.5-turbo-0125
+    normalized_name: gpt-3.5-turbo
+    provider: openai
+    input_price_per_1m: 0.50
+    output_price_per_1m: 1.50
+
+  - name: gpt-3.5-turbo-1106
+    normalized_name: gpt-3.5-turbo
+    provider: openai
+    input_price_per_1m: 1.00
+    output_price_per_1m: 2.00
+
+  # O1 models
+  - name: o1
+    normalized_name: o1
+    provider: openai
+    input_price_per_1m: 15.00
+    output_price_per_1m: 60.00
+
+  - name: o1-preview
+    normalized_name: o1
+    provider: openai
+    input_price_per_1m: 15.00
+    output_price_per_1m: 60.00
+
+  - name: o1-mini
+    normalized_name: o1-mini
+    provider: openai
+    input_price_per_1m: 3.00
+    output_price_per_1m: 12.00
+
+# Default fallback pricing for unknown models
+default:
+  provider: openai
+  input_price_per_1m: 10.00
+  output_price_per_1m: 30.00

@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/joho/godotenv"
+	"github.com/preto-ai/preto-proxy/internal/auth"
+	"github.com/preto-ai/preto-proxy/internal/config"
+	"github.com/preto-ai/preto-proxy/internal/health"
+	"github.com/preto-ai/preto-proxy/internal/logging"
+	"github.com/preto-ai/preto-proxy/internal/middleware"
+	"github.com/preto-ai/preto-proxy/internal/observability"
+	"github.com/preto-ai/preto-proxy/internal/planlimits"
+	"github.com/preto-ai/preto-proxy/internal/pricing"
+	"github.com/preto-ai/preto-proxy/internal/proxy"
+	"github.com/preto-ai/preto-proxy/internal/server"
+	"github.com/preto-ai/preto-proxy/pkg/clickhouse"
+	"github.com/preto-ai/preto-proxy/pkg/postgres"
+	"github.com/preto-ai/preto-proxy/pkg/redis"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	// Load .env file if it exists (ignore error if not found)
+	_ = godotenv.Load()
+
+	// Load configuration
+	cfg, err := config.Load("")
+	if err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
+	}
+
+	// Initialize logger
+	logger, err := initLogger(cfg.Server.LogLevel)
+	if err != nil {
+		return fmt.Errorf("failed to initialize logger: %w", err)
+	}
+	defer logger.Sync()
+
+	logger.Info("starting preto-proxy",
+		zap.String("env", cfg.Server.Env),
+		zap.Int("port", cfg.Server.Port),
+	)
+
+	ctx := context.Background()
+
+	// Initialize metrics (available for middleware integration)
+	_ = observability.NewMetrics()
+	logger.Info("metrics initialized")
+
+	// Initialize database clients
+	pgClient, err := postgres.New(ctx, cfg.Postgres)
+	if err != nil {
+		return fmt.Errorf("failed to connect to postgres: %w", err)
+	}
+	defer pgClient.Close()
+	logger.Info("connected to postgres")
+
+	chClient, err := clickhouse.New(ctx, cfg.ClickHouse)
+	if err != nil {
+		return fmt.Errorf("failed to connect to clickhouse: %w", err)
+	}
+	defer chClient.Close()
+	logger.Info("connected to clickhouse")
+
+	redisClient, err := redis.New(ctx, cfg.Redis)
+	if err != nil {
+		return fmt.Errorf("failed to connect to redis: %w", err)
+	}
+	defer redisClient.Close()
+	logger.Info("connected to redis")
+
+	// Initialize handlers
+	healthHandler := health.NewHandler(pgClient, chClient, redisClient)
+
+	// Initialize crypto for stored provider keys
+	crypto, err := auth.NewCrypto(cfg.Encryption.Key)
+	if err != nil {
+		return fmt.Errorf("failed to initialize crypto: %w", err)
+	}
+
+	// Initialize key store
+	keyStore := auth.NewKeyStore(pgClient.Pool(), redisClient, crypto, logger)
+
+	// Initialize authentication middleware
+	authMiddleware := middleware.NewAuthenticator(keyStore, logger)
+
+	// Initialize rate limiter
+	rateLimiter := middleware.NewRateLimiter(redisClient, cfg.RateLimit, logger)
+
+	// Initialize plan limits checker
+	planLimitsChecker := planlimits.NewChecker(redisClient, logger)
+
+	// Load pricing table
+	pricingTable, err := pricing.LoadFromFile("configs/pricing.yaml")
+	if err != nil {
+		return fmt.Errorf("failed to load pricing: %w", err)
+	}
+	logger.Info("pricing table loaded")
+
+	// Initialize async logging pipeline
+	loggingPipeline := logging.NewPipeline(
+		cfg.Logging,
+		cfg.CircuitBreaker,
+		chClient,
+		pricingTable,
+		logger,
+	)
+	loggingPipeline.Start()
+	logger.Info("logging pipeline started")
+
+	// Initialize OpenAI provider
+	openaiProvider, err := proxy.NewOpenAIProvider(cfg.Proxy.OpenAI.BaseURL)
+	if err != nil {
+		return fmt.Errorf("failed to create openai provider: %w", err)
+	}
+
+	// Initialize proxy handler
+	proxyHandler := proxy.NewHandler(openaiProvider, cfg.Proxy.OpenAI, loggingPipeline, planLimitsChecker, logger)
+
+	// Create router with all dependencies
+	router := server.NewRouter(&server.RouterDeps{
+		HealthHandler:  healthHandler,
+		ProxyHandler:   proxyHandler,
+		AuthMiddleware: authMiddleware,
+		RateLimiter:    rateLimiter,
+		Logger:         logger,
+	})
+
+	// Create main server
+	srv := server.New(fmt.Sprintf(":%d", cfg.Server.Port), router, logger)
+
+	// Create metrics server (Gap #12: dedicated port 9090)
+	metricsSrv := server.NewMetricsServer(cfg.Server.MetricsPort, logger)
+
+	// Start servers in goroutines
+	errChan := make(chan error, 2)
+
+	go func() {
+		if err := srv.Start(); err != nil {
+			errChan <- fmt.Errorf("main server: %w", err)
+		}
+	}()
+
+	go func() {
+		if err := metricsSrv.Start(); err != nil {
+			errChan <- fmt.Errorf("metrics server: %w", err)
+		}
+	}()
+
+	// Wait for interrupt signal
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+
+	select {
+	case err := <-errChan:
+		return err
+	case sig := <-sigChan:
+		logger.Info("received signal", zap.String("signal", sig.String()))
+	}
+
+	// Graceful shutdown (Gap #13: 30s timeout)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
+	defer cancel()
+
+	logger.Info("starting graceful shutdown", zap.Duration("timeout", cfg.Server.ShutdownTimeout))
+
+	// Stop accepting new requests
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("main server shutdown failed", zap.Error(err))
+	}
+
+	// Stop metrics server
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("metrics server shutdown failed", zap.Error(err))
+	}
+
+	// Drain logging pipeline and flush to ClickHouse (Gap #13)
+	if err := loggingPipeline.Stop(shutdownCtx); err != nil {
+		logger.Error("pipeline shutdown failed", zap.Error(err))
+	}
+
+	logger.Info("shutdown complete")
+	return nil
+}
+
+func initLogger(level string) (*zap.Logger, error) {
+	var zapLevel zapcore.Level
+	if err := zapLevel.UnmarshalText([]byte(level)); err != nil {
+		return nil, err
+	}
+
+	config := zap.NewProductionConfig()
+	config.Level = zap.NewAtomicLevelAt(zapLevel)
+	config.EncoderConfig.TimeKey = "timestamp"
+	config.EncoderConfig.EncodeTime = zapcore.ISO8601TimeEncoder
+
+	return config.Build()
+}

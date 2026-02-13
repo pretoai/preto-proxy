@@ -1,0 +1,145 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: preto-postgres
+    environment:
+      POSTGRES_USER: preto
+      POSTGRES_PASSWORD: preto_dev_password
+      POSTGRES_DB: preto
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U preto"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ClickHouse Database
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    container_name: preto-clickhouse
+    environment:
+      CLICKHOUSE_DB: preto
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+    ports:
+      - "8123:8123"  # HTTP interface
+      - "9000:9000"  # Native protocol
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: preto-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Mock OpenAI Server (for development)
+  mock-openai:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.mock
+    container_name: preto-mock-openai
+    ports:
+      - "8081:8081"
+    environment:
+      PORT: 8081
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8081/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Preto Proxy (development with hot reload)
+  proxy:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.dev
+    container_name: preto-proxy
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    environment:
+      # Server
+      PORT: 8080
+      METRICS_PORT: 9090
+      ENV: development
+      LOG_LEVEL: debug
+
+      # PostgreSQL
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: preto
+      POSTGRES_PASSWORD: preto_dev_password
+      POSTGRES_DB: preto
+      POSTGRES_SSL_MODE: disable
+
+      # ClickHouse
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 9000
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_DB: preto
+
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: 0
+
+      # Proxy
+      OPENAI_BASE_URL: http://mock-openai:8081
+
+      # Encryption
+      ENCRYPTION_KEY: dev_32_character_encryption_key
+    volumes:
+      - ../..:/app
+      - go_modules:/go/pkg/mod
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mock-openai:
+        condition: service_started
+
+  # Mailpit (for email testing)
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: preto-mailpit
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+
+volumes:
+  postgres_data:
+  clickhouse_data:
+  redis_data:
+  go_modules:

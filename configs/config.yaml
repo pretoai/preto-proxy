@@ -1,0 +1,69 @@
+server:
+  port: 8080
+  metrics_port: 9090
+  env: production
+  log_level: info
+  shutdown_timeout: 30s
+
+postgres:
+  host: localhost
+  port: 5432
+  user: preto
+  password: ""
+  database: preto
+  ssl_mode: require
+  max_conns: 25
+  min_conns: 5
+  conn_timeout: 5s
+
+clickhouse:
+  host: localhost
+  port: 9000
+  user: default
+  password: ""
+  database: preto
+  max_conns: 10
+  max_idle_conns: 5
+  dial_timeout: 10s
+  read_timeout: 30s
+
+redis:
+  host: localhost
+  port: 6379
+  password: ""
+  db: 0
+  max_retries: 3
+  pool_size: 10
+  min_idle_conns: 5
+  pool_timeout: 4s
+
+proxy:
+  openai:
+    base_url: https://api.openai.com
+    timeout:
+      connect: 10s
+      read: 120s
+      stream: 300s
+      body: 30s
+    max_idle_conns: 200
+    max_conns_per_host: 100
+    idle_conn_timeout: 90s
+
+rate_limit:
+  requests_per_second: 1000
+  burst: 1200
+
+logging:
+  channel_size: 10000
+  batch_size: 500
+  batch_timeout: 5s
+  worker_count: 4
+
+circuit_breaker:
+  timeout: 30s
+  max_requests: 5
+  interval: 60s
+  failure_threshold: 5
+
+encryption:
+  key: ""  # Set via environment variable
