@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/preto-ai/preto-proxy/internal/models"
 	"github.com/preto-ai/preto-proxy/pkg/redis"
@@ -62,8 +61,8 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 	keyHash := HashAPIKey(apiKey)
 
 	var workspaceCtx models.WorkspaceContext
-	var keyID uuid.UUID
-	var workspaceID uuid.UUID
+	var keyID int64
+	var workspaceID int64
 	var isActive bool
 	var promptLoggingEnabled bool
 
@@ -72,9 +71,9 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 			ak.id,
 			ak.workspace_id,
 			ak.is_active,
-			COALESCE(w.prompt_logging_enabled, true) as prompt_logging_enabled,
-			COALESCE(w.plan_limit, 0) as plan_limit,
-			COALESCE(w.current_month_requests, 0) as current_usage
+			COALESCE(w.log_prompts, true) as prompt_logging_enabled,
+			COALESCE(w.monthly_budget, 0) as plan_limit,
+			0 as current_usage
 		FROM preto_api_keys ak
 		LEFT JOIN workspaces w ON w.id = ak.workspace_id
 		WHERE ak.key_hash = $1
@@ -90,6 +89,11 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 	)
 
 	if err != nil {
+		ks.logger.Warn("database query failed",
+			zap.Error(err),
+			zap.String("query", query),
+			zap.String("key_hash", keyHash),
+		)
 		return nil, fmt.Errorf("API key not found or invalid")
 	}
 

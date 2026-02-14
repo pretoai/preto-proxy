@@ -9,7 +9,7 @@ import (
 // RequestLog represents a single LLM API request log entry
 type RequestLog struct {
 	RequestID         uuid.UUID
-	WorkspaceID       uuid.UUID
+	WorkspaceID       int64
 	RequestTimestamp  time.Time
 	ResponseTimestamp time.Time
 

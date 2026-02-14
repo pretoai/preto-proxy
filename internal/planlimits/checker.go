@@ -39,13 +39,13 @@ func (c *Checker) CheckPlanLimit(ctx context.Context, workspace *models.Workspac
 	// Check if over limit
 	if workspace.CurrentUsage >= workspace.PlanLimit {
 		c.logger.Warn("workspace exceeded plan limit",
-			zap.String("workspace_id", workspace.WorkspaceID.String()),
+			zap.Int64("workspace_id", workspace.WorkspaceID),
 			zap.Int64("plan_limit", workspace.PlanLimit),
 			zap.Int64("current_usage", workspace.CurrentUsage),
 		)
 
 		// Gap #5: Increment untracked requests counter
-		go c.incrementUntrackedRequests(workspace.WorkspaceID.String())
+		go c.incrementUntrackedRequests(fmt.Sprintf("%d", workspace.WorkspaceID))
 
 		// Return false = skip logging
 		return false

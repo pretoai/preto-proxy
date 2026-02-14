@@ -20,8 +20,8 @@ type Workspace struct {
 
 // WorkspaceContext holds workspace information for the current request
 type WorkspaceContext struct {
-	WorkspaceID          uuid.UUID
-	APIKeyID             uuid.UUID
+	WorkspaceID          int64
+	APIKeyID             int64
 	PromptLoggingEnabled bool
 	PlanLimit            int64
 	CurrentUsage         int64

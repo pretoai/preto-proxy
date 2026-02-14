@@ -12,7 +12,7 @@ import (
 // RequestMetadata holds extracted metadata from request/response
 type RequestMetadata struct {
 	RequestID         uuid.UUID
-	WorkspaceID       uuid.UUID
+	WorkspaceID       int64
 	RequestTimestamp  time.Time
 	ResponseTimestamp time.Time
 	Provider          string

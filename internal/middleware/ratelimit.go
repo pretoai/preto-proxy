@@ -40,11 +40,11 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 		}
 
 		// Check rate limit using sliding window
-		allowed, err := rl.checkRateLimit(r.Context(), workspaceCtx.WorkspaceID.String())
+		allowed, err := rl.checkRateLimit(r.Context(), fmt.Sprintf("%d", workspaceCtx.WorkspaceID))
 		if err != nil {
 			rl.logger.Error("rate limit check failed",
 				zap.Error(err),
-				zap.String("workspace_id", workspaceCtx.WorkspaceID.String()),
+				zap.String("workspace_id", fmt.Sprintf("%d", workspaceCtx.WorkspaceID)),
 			)
 			// On error, allow request (fail open)
 			next.ServeHTTP(w, r)
@@ -53,7 +53,7 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 
 		if !allowed {
 			rl.logger.Warn("rate limit exceeded",
-				zap.String("workspace_id", workspaceCtx.WorkspaceID.String()),
+				zap.String("workspace_id", fmt.Sprintf("%d", workspaceCtx.WorkspaceID)),
 			)
 			httputil.ErrorResponse(w, models.ErrRateLimitExceededResponse(60))
 			return
