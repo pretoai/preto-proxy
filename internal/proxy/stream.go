@@ -176,13 +176,15 @@ func (h *Handler) HandleStreaming(
 
 	// Send to logging pipeline
 	if shouldLog && h.pipeline != nil {
+		// Create adapter for logging package
+		adapter := &providerAdapter{provider: provider}
 		metadata := createStreamingMetadata(
 			r,
 			resp,
 			reqBody,
 			streamedChunks,
 			acc,
-			provider,
+			adapter,
 			workspaceCtx,
 			requestUUID,
 			startTime,
@@ -200,7 +202,7 @@ func createStreamingMetadata(
 	reqBody []byte,
 	chunks [][]byte,
 	acc *StreamTokenAccumulator,
-	provider Provider,
+	provider logging.Provider,
 	workspaceCtx *models.WorkspaceContext,
 	requestID uuid.UUID,
 	startTime time.Time,
@@ -259,7 +261,7 @@ func createStreamingMetadata(
 }
 
 // extractCompletionFromChunks reconstructs the completion from SSE chunks
-func extractCompletionFromChunks(chunks [][]byte, provider Provider) string {
+func extractCompletionFromChunks(chunks [][]byte, provider logging.Provider) string {
 	// Combine all chunks into a single response body
 	var combined []byte
 	for _, chunk := range chunks {

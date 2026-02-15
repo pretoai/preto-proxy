@@ -9,7 +9,17 @@ import (
 	"github.com/preto-ai/preto-proxy/internal/models"
 )
 
+// TokenUsage represents extracted token counts
+// Matches proxy.TokenUsage to avoid conversion
+type TokenUsage struct {
+	InputTokens  uint32
+	OutputTokens uint32
+	TotalTokens  uint32
+	Model        string
+}
+
 // Provider interface for metadata extraction (avoid circular dependency)
+// This is a subset of the full proxy.Provider interface
 type Provider interface {
 	Name() string
 	ExtractRequestModel(body []byte) string
@@ -17,14 +27,6 @@ type Provider interface {
 	ExtractErrorCode(statusCode int, body []byte) string
 	ExtractPromptContent(body []byte) string
 	ExtractCompletionContent(body []byte) string
-}
-
-// TokenUsage represents extracted token counts
-type TokenUsage struct {
-	InputTokens  uint32
-	OutputTokens uint32
-	TotalTokens  uint32
-	Model        string
 }
 
 // RequestMetadata holds extracted metadata from request/response

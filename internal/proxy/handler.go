@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"net/url"
@@ -198,12 +197,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Extract metadata using provider interface
+		// Create adapter to convert proxy.Provider to logging.Provider
+		adapter := &providerAdapter{provider: provider}
 		metadata, err := logging.ExtractMetadata(
 			r,
 			mockResp,
 			reqBody,
 			respBody,
-			provider,
+			adapter,
 			workspaceCtx,
 			requestUUID,
 			startTime,

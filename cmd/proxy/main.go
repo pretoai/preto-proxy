@@ -121,14 +121,19 @@ func run() error {
 	loggingPipeline.Start()
 	logger.Info("logging pipeline started")
 
-	// Initialize OpenAI provider
-	openaiProvider, err := proxy.NewOpenAIProvider(cfg.Proxy.OpenAI.BaseURL)
+	// Initialize provider registry
+	registry := proxy.NewRegistry()
+
+	// Register OpenAI provider
+	openaiProvider, err := proxy.NewOpenAIProvider(cfg.Proxy.OpenAI.BaseURL, cfg.Proxy.OpenAI)
 	if err != nil {
 		return fmt.Errorf("failed to create openai provider: %w", err)
 	}
+	registry.Register(openaiProvider)
+	logger.Info("registered provider", zap.String("provider", "openai"))
 
-	// Initialize proxy handler
-	proxyHandler := proxy.NewHandler(openaiProvider, cfg.Proxy.OpenAI, loggingPipeline, planLimitsChecker, logger)
+	// Initialize proxy handler with registry
+	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, logger)
 
 	// Create router with all dependencies
 	router := server.NewRouter(&server.RouterDeps{

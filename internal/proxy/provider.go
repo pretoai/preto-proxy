@@ -5,6 +5,30 @@ import (
 	"net/url"
 )
 
+// TokenUsage represents extracted token counts from a provider response
+// This is defined here to avoid circular dependency with logging package
+type TokenUsage struct {
+	InputTokens  uint32
+	OutputTokens uint32
+	TotalTokens  uint32
+	Model        string
+}
+
+// StreamTokenAccumulator tracks token usage across streaming chunks
+type StreamTokenAccumulator struct {
+	InputTokens  uint32
+	OutputTokens uint32
+	Model        string
+	Complete     bool
+	Error        *StreamError
+}
+
+// StreamError represents an error that occurred during streaming
+type StreamError struct {
+	Type    string
+	Message string
+}
+
 // Provider defines the interface for LLM provider integrations
 type Provider interface {
 	// Identity
@@ -46,27 +70,4 @@ type Provider interface {
 
 	// Model normalization
 	NormalizeModelName(model string) string
-}
-
-// TokenUsage represents extracted token counts from a provider response
-type TokenUsage struct {
-	InputTokens  uint32
-	OutputTokens uint32
-	TotalTokens  uint32
-	Model        string
-}
-
-// StreamTokenAccumulator tracks token usage across streaming chunks
-type StreamTokenAccumulator struct {
-	InputTokens  uint32
-	OutputTokens uint32
-	Model        string
-	Complete     bool
-	Error        *StreamError
-}
-
-// StreamError represents an error that occurred during streaming
-type StreamError struct {
-	Type    string
-	Message string
 }
