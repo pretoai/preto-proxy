@@ -4,9 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
-	"strings"
+	"net/url"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,24 +16,43 @@ import (
 )
 
 // HandleStreaming handles SSE streaming requests
-func (h *Handler) HandleStreaming(w http.ResponseWriter, r *http.Request, requestID string, workspaceCtx *models.WorkspaceContext, reqBody []byte, startTime time.Time) {
+func (h *Handler) HandleStreaming(
+	w http.ResponseWriter,
+	r *http.Request,
+	provider Provider,
+	requestID string,
+	workspaceCtx *models.WorkspaceContext,
+	reqBody []byte,
+	startTime time.Time,
+	shouldLog bool,
+) {
 	requestUUID, _ := uuid.Parse(requestID)
-
-	// Check plan limits
-	shouldLog := h.planLimits.CheckPlanLimit(r.Context(), workspaceCtx)
 
 	// Add Preto headers
 	AddProxyHeaders(w, requestID)
 
-	// Inject stream_options to get token usage (Gap #1)
-	modifiedBody, _ := InjectStreamOptions(reqBody, h.logger)
+	// Modify request body if provider needs it (e.g., OpenAI stream_options injection)
+	modifiedBody := reqBody
+	if provider.NeedsStreamBodyModification() {
+		var err error
+		modifiedBody, err = provider.ModifyStreamRequestBody(reqBody)
+		if err != nil {
+			h.logger.Error("failed to modify stream request body",
+				zap.Error(err),
+				zap.String("provider", provider.Name()),
+			)
+			// Use original body if modification fails
+			modifiedBody = reqBody
+		}
+	}
 
-	// Rewrite request URL
-	targetURL, err := h.provider.RewriteRequest(r)
-	if err != nil {
-		h.logger.Error("failed to rewrite streaming request", zap.Error(err))
-		httputil.ErrorResponse(w, models.ErrBadRequestResponse(err.Error()))
-		return
+	// Construct upstream URL
+	upstreamPath := provider.RewritePath(r.URL.Path)
+	targetURL := &url.URL{
+		Scheme:   provider.BaseURL().Scheme,
+		Host:     provider.BaseURL().Host,
+		Path:     upstreamPath,
+		RawQuery: r.URL.RawQuery,
 	}
 
 	// Create upstream request with modified body
@@ -53,9 +71,24 @@ func (h *Handler) HandleStreaming(w http.ResponseWriter, r *http.Request, reques
 	// Update Content-Length for modified body
 	upstreamReq.ContentLength = int64(len(modifiedBody))
 
-	// Sanitize and copy headers
-	upstreamReq.Header = SanitizeRequestHeaders(r)
-	upstreamReq.Header.Set("Content-Length", string(rune(len(modifiedBody))))
+	// Copy original headers
+	for key, values := range r.Header {
+		for _, value := range values {
+			upstreamReq.Header.Add(key, value)
+		}
+	}
+
+	// Sanitize headers and inject auth
+	sanitizer := NewHeaderSanitizer(provider)
+	authMode, err := sanitizer.SanitizeAndInject(upstreamReq, workspaceCtx)
+	if err != nil {
+		h.logger.Error("header sanitization failed",
+			zap.Error(err),
+			zap.String("provider", provider.Name()),
+		)
+		httputil.ErrorResponse(w, models.ErrUnauthorized)
+		return
+	}
 
 	// Set streaming timeout
 	ctx, cancel := context.WithTimeout(r.Context(), 300*time.Second)
@@ -65,10 +98,15 @@ func (h *Handler) HandleStreaming(w http.ResponseWriter, r *http.Request, reques
 	// Forward request
 	h.logger.Debug("forwarding streaming request",
 		zap.String("request_id", requestID),
+		zap.String("provider", provider.Name()),
+		zap.String("auth_mode", authMode),
 		zap.String("target_url", targetURL.String()),
 	)
 
-	resp, err := h.client.Do(upstreamReq)
+	// Get provider's HTTP client
+	client := provider.HTTPClient()
+
+	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		h.logger.Error("streaming request failed", zap.Error(err))
 		httputil.ErrorResponse(w, models.ErrServiceUnavailable)
@@ -94,27 +132,30 @@ func (h *Handler) HandleStreaming(w http.ResponseWriter, r *http.Request, reques
 		return
 	}
 
-	// Stream response chunks
+	// Stream response chunks using provider-specific logic
 	scanner := bufio.NewScanner(resp.Body)
-	var streamedChunks []string
-	var finalUsage *StreamUsage
+	var streamedChunks [][]byte
+	acc := provider.NewStreamAccumulator()
 
 	for scanner.Scan() {
-		line := scanner.Text()
+		line := scanner.Bytes()
 
 		// Write chunk immediately
-		w.Write([]byte(line + "\n"))
+		w.Write(line)
+		w.Write([]byte("\n"))
 		flusher.Flush()
 
 		// Collect chunks for logging
-		streamedChunks = append(streamedChunks, line)
+		chunkCopy := make([]byte, len(line))
+		copy(chunkCopy, line)
+		streamedChunks = append(streamedChunks, chunkCopy)
 
-		// Extract usage from final chunk
-		if strings.HasPrefix(line, "data: ") && !strings.Contains(line, "[DONE]") {
-			usage := extractUsageFromChunk(line)
-			if usage != nil {
-				finalUsage = usage
-			}
+		// Process chunk via provider
+		provider.ProcessStreamChunk(line, acc)
+
+		// Check if stream is complete
+		if provider.IsStreamComplete(line) {
+			break
 		}
 	}
 
@@ -126,8 +167,11 @@ func (h *Handler) HandleStreaming(w http.ResponseWriter, r *http.Request, reques
 	duration := time.Since(startTime)
 	h.logger.Info("streaming request completed",
 		zap.String("request_id", requestID),
+		zap.String("provider", provider.Name()),
 		zap.Int("chunks", len(streamedChunks)),
 		zap.Duration("duration", duration),
+		zap.Uint32("input_tokens", acc.InputTokens),
+		zap.Uint32("output_tokens", acc.OutputTokens),
 	)
 
 	// Send to logging pipeline
@@ -137,7 +181,8 @@ func (h *Handler) HandleStreaming(w http.ResponseWriter, r *http.Request, reques
 			resp,
 			reqBody,
 			streamedChunks,
-			finalUsage,
+			acc,
+			provider,
 			workspaceCtx,
 			requestUUID,
 			startTime,
@@ -148,56 +193,14 @@ func (h *Handler) HandleStreaming(w http.ResponseWriter, r *http.Request, reques
 	}
 }
 
-// StreamUsage holds usage information from streaming response
-type StreamUsage struct {
-	PromptTokens     int
-	CompletionTokens int
-	TotalTokens      int
-}
-
-// extractUsageFromChunk extracts usage info from SSE chunk
-func extractUsageFromChunk(line string) *StreamUsage {
-	// Remove "data: " prefix
-	data := strings.TrimPrefix(line, "data: ")
-
-	var chunk map[string]interface{}
-	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-		return nil
-	}
-
-	// Look for usage field
-	usage, ok := chunk["usage"].(map[string]interface{})
-	if !ok {
-		return nil
-	}
-
-	streamUsage := &StreamUsage{}
-
-	if pt, ok := usage["prompt_tokens"].(float64); ok {
-		streamUsage.PromptTokens = int(pt)
-	}
-	if ct, ok := usage["completion_tokens"].(float64); ok {
-		streamUsage.CompletionTokens = int(ct)
-	}
-	if tt, ok := usage["total_tokens"].(float64); ok {
-		streamUsage.TotalTokens = int(tt)
-	}
-
-	// Only return if we found actual usage data
-	if streamUsage.TotalTokens > 0 {
-		return streamUsage
-	}
-
-	return nil
-}
-
 // createStreamingMetadata creates metadata for streaming requests
 func createStreamingMetadata(
 	r *http.Request,
 	resp *http.Response,
 	reqBody []byte,
-	chunks []string,
-	usage *StreamUsage,
+	chunks [][]byte,
+	acc *StreamTokenAccumulator,
+	provider Provider,
 	workspaceCtx *models.WorkspaceContext,
 	requestID uuid.UUID,
 	startTime time.Time,
@@ -207,85 +210,64 @@ func createStreamingMetadata(
 		WorkspaceID:       workspaceCtx.WorkspaceID,
 		RequestTimestamp:  startTime,
 		ResponseTimestamp: time.Now(),
-		Provider:          "openai",
+		Provider:          provider.Name(),
 		Endpoint:          r.URL.Path,
 		Method:            r.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         r.UserAgent(),
 		LatencyMs:         time.Since(startTime).Milliseconds(),
 		IsStreaming:       true,
-		Status:            "success",
 	}
 
-	// Parse request body
-	var reqData map[string]interface{}
-	if err := json.Unmarshal(reqBody, &reqData); err == nil {
-		if model, ok := reqData["model"].(string); ok {
-			metadata.ModelRequested = model
-			metadata.ModelUsed = model
-		}
-
-		if messages, ok := reqData["messages"]; ok {
-			metadata.PromptHash = logging.HashPrompt(messages)
-
-			if workspaceCtx.PromptLoggingEnabled {
-				if messagesJSON, err := json.Marshal(messages); err == nil {
-					metadata.PromptText = string(messagesJSON)
-				}
-			}
-		}
+	// Determine status based on error in accumulator
+	if acc.Error != nil {
+		metadata.Status = "error"
+		metadata.ErrorType = acc.Error.Type
+		metadata.ErrorMessage = acc.Error.Message
+	} else {
+		metadata.Status = "success"
 	}
 
-	// Extract tokens from usage
-	if usage != nil {
-		metadata.PromptTokens = usage.PromptTokens
-		metadata.CompletionTokens = usage.CompletionTokens
-		metadata.TotalTokens = usage.TotalTokens
+	// Extract model from request body
+	metadata.ModelRequested = provider.ExtractRequestModel(reqBody)
+	metadata.ModelUsed = acc.Model
+	if metadata.ModelUsed == "" {
+		metadata.ModelUsed = metadata.ModelRequested
+	}
+
+	// Extract tokens from accumulator
+	metadata.PromptTokens = int(acc.InputTokens)
+	metadata.CompletionTokens = int(acc.OutputTokens)
+	metadata.TotalTokens = int(acc.InputTokens + acc.OutputTokens)
+
+	// Extract prompt hash
+	if promptContent := provider.ExtractPromptContent(reqBody); promptContent != "" {
+		metadata.PromptHash = logging.HashPrompt(promptContent)
+
+		// Store prompt text if logging enabled
+		if workspaceCtx.PromptLoggingEnabled {
+			metadata.PromptText = promptContent
+		}
 	}
 
 	// Extract completion text from chunks
 	if workspaceCtx.PromptLoggingEnabled {
-		metadata.CompletionText = extractCompletionFromChunks(chunks)
+		metadata.CompletionText = extractCompletionFromChunks(chunks, provider)
 	}
 
 	return metadata
 }
 
 // extractCompletionFromChunks reconstructs the completion from SSE chunks
-func extractCompletionFromChunks(chunks []string) string {
-	var completion strings.Builder
-
-	for _, line := range chunks {
-		if !strings.HasPrefix(line, "data: ") || strings.Contains(line, "[DONE]") {
-			continue
-		}
-
-		data := strings.TrimPrefix(line, "data: ")
-
-		var chunk map[string]interface{}
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue
-		}
-
-		choices, ok := chunk["choices"].([]interface{})
-		if !ok || len(choices) == 0 {
-			continue
-		}
-
-		choice, ok := choices[0].(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		delta, ok := choice["delta"].(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		if content, ok := delta["content"].(string); ok {
-			completion.WriteString(content)
-		}
+func extractCompletionFromChunks(chunks [][]byte, provider Provider) string {
+	// Combine all chunks into a single response body
+	var combined []byte
+	for _, chunk := range chunks {
+		combined = append(combined, chunk...)
+		combined = append(combined, '\n')
 	}
 
-	return completion.String()
+	// Use provider to extract completion content
+	// This handles provider-specific stream formats
+	return provider.ExtractCompletionContent(combined)
 }

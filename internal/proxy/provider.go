@@ -7,20 +7,66 @@ import (
 
 // Provider defines the interface for LLM provider integrations
 type Provider interface {
-	// Name returns the provider name (e.g., "openai", "anthropic")
+	// Identity
 	Name() string
-
-	// BaseURL returns the provider's base URL
 	BaseURL() *url.URL
 
-	// RewriteRequest modifies the request before forwarding
-	// Returns the target URL for the upstream provider
-	RewriteRequest(r *http.Request) (*url.URL, error)
+	// HTTP client (provider-specific timeouts and connection pooling)
+	HTTPClient() *http.Client
 
-	// ShouldStream determines if the request should be streamed
+	// URL handling
+	RewritePath(proxyPath string) string
+
+	// Authentication
+	AuthHeaderName() string
+	FormatAuthHeader(apiKey string) string
+	InjectRequiredHeaders(req *http.Request)
+	CustomerAuthHeaderName() string
+
+	// Request analysis
 	ShouldStream(r *http.Request) bool
+	ExtractRequestModel(body []byte) string
 
-	// NormalizeModelName converts provider-specific model names to normalized form
-	// e.g., "gpt-4-turbo-2024-04-09" -> "gpt-4-turbo"
+	// Response parsing (non-streaming)
+	ExtractUsage(statusCode int, body []byte) TokenUsage
+
+	// Streaming
+	NewStreamAccumulator() *StreamTokenAccumulator
+	ProcessStreamChunk(chunk []byte, acc *StreamTokenAccumulator)
+	IsStreamComplete(chunk []byte) bool
+	NeedsStreamBodyModification() bool
+	ModifyStreamRequestBody(body []byte) ([]byte, error)
+
+	// Error parsing
+	ExtractErrorCode(statusCode int, body []byte) string
+
+	// Prompt extraction (for hashing and logging)
+	ExtractPromptContent(body []byte) string
+	ExtractCompletionContent(body []byte) string
+
+	// Model normalization
 	NormalizeModelName(model string) string
+}
+
+// TokenUsage represents extracted token counts from a provider response
+type TokenUsage struct {
+	InputTokens  uint32
+	OutputTokens uint32
+	TotalTokens  uint32
+	Model        string
+}
+
+// StreamTokenAccumulator tracks token usage across streaming chunks
+type StreamTokenAccumulator struct {
+	InputTokens  uint32
+	OutputTokens uint32
+	Model        string
+	Complete     bool
+	Error        *StreamError
+}
+
+// StreamError represents an error that occurred during streaming
+type StreamError struct {
+	Type    string
+	Message string
 }
