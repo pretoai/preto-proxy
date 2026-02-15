@@ -132,6 +132,17 @@ func run() error {
 	registry.Register(openaiProvider)
 	logger.Info("registered provider", zap.String("provider", "openai"))
 
+	// Register Anthropic provider
+	anthropicProvider, err := proxy.NewAnthropicProvider(cfg.Proxy.Anthropic.BaseURL, cfg.Proxy.Anthropic)
+	if err != nil {
+		return fmt.Errorf("failed to create anthropic provider: %w", err)
+	}
+	registry.Register(anthropicProvider)
+	logger.Info("registered provider",
+		zap.String("provider", "anthropic"),
+		zap.String("api_version", cfg.Proxy.Anthropic.DefaultAPIVersion),
+	)
+
 	// Initialize proxy handler with registry
 	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, logger)
 

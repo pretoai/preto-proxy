@@ -47,6 +47,15 @@ func NewRouter(deps *RouterDeps) http.Handler {
 		r.HandleFunc("/*", deps.ProxyHandler.ServeHTTP)
 	})
 
+	// Anthropic proxy routes (same middleware stack)
+	r.Route("/v1/anthropic", func(r chi.Router) {
+		r.Use(deps.AuthMiddleware.Middleware)
+		r.Use(deps.RateLimiter.Middleware)
+
+		// Mount proxy handler for all Anthropic endpoints
+		r.HandleFunc("/*", deps.ProxyHandler.ServeHTTP)
+	})
+
 	return r
 }
 

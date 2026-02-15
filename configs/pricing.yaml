@@ -98,8 +98,60 @@ models:
     input_price_per_1m: 3.00
     output_price_per_1m: 12.00
 
-# Default fallback pricing for unknown models
-default:
-  provider: openai
-  input_price_per_1m: 10.00
-  output_price_per_1m: 30.00
+  # Anthropic models (NEW)
+  - name: claude-opus-4-5
+    normalized_name: claude-opus-4-5
+    provider: anthropic
+    input_price_per_1m: 5.00
+    output_price_per_1m: 25.00
+
+  - name: claude-opus-4-6
+    normalized_name: claude-opus-4-6
+    provider: anthropic
+    input_price_per_1m: 5.00
+    output_price_per_1m: 25.00
+
+  - name: claude-sonnet-4-5-20250929
+    normalized_name: claude-sonnet-4-5
+    provider: anthropic
+    input_price_per_1m: 3.00
+    output_price_per_1m: 15.00
+
+  - name: claude-sonnet-4-20250514
+    normalized_name: claude-sonnet-4
+    provider: anthropic
+    input_price_per_1m: 3.00
+    output_price_per_1m: 15.00
+
+  - name: claude-haiku-4-5-20251001
+    normalized_name: claude-haiku-4-5
+    provider: anthropic
+    input_price_per_1m: 1.00
+    output_price_per_1m: 5.00
+
+  - name: claude-haiku-3-5-20241022
+    normalized_name: claude-haiku-3-5
+    provider: anthropic
+    input_price_per_1m: 0.80
+    output_price_per_1m: 4.00
+
+  - name: claude-3-haiku-20240307
+    normalized_name: claude-3-haiku
+    provider: anthropic
+    input_price_per_1m: 0.25
+    output_price_per_1m: 1.25
+
+# Per-provider default fallback pricing for unknown models
+defaults:
+  - provider: openai
+    input_price_per_1m: 10.00
+    output_price_per_1m: 30.00
+
+  - provider: anthropic
+    input_price_per_1m: 3.00
+    output_price_per_1m: 15.00
+
+# Global fallback (if provider not in defaults list)
+global_default:
+  input_price_per_1m: 5.00
+  output_price_per_1m: 20.00
