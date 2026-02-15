@@ -57,7 +57,7 @@ func run() error {
 	ctx := context.Background()
 
 	// Initialize metrics (available for middleware integration)
-	_ = observability.NewMetrics()
+	metrics := observability.NewMetrics()
 	logger.Info("metrics initialized")
 
 	// Initialize database clients
@@ -108,6 +108,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("failed to load pricing: %w", err)
 	}
+	pricingTable.SetMetrics(metrics)
 	logger.Info("pricing table loaded")
 
 	// Initialize async logging pipeline
@@ -144,7 +145,7 @@ func run() error {
 	)
 
 	// Initialize proxy handler with registry
-	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, logger)
+	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, logger)
 
 	// Create router with all dependencies
 	router := server.NewRouter(&server.RouterDeps{

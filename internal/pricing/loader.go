@@ -9,8 +9,16 @@ import (
 
 // Config represents the pricing YAML structure
 type Config struct {
-	Models  []*ModelPricing `yaml:"models"`
-	Default *ModelPricing   `yaml:"default"`
+	Models        []*ModelPricing   `yaml:"models"`
+	Defaults      []*DefaultPricing `yaml:"defaults"`
+	GlobalDefault *DefaultPricing   `yaml:"global_default"`
+}
+
+// DefaultPricing represents default pricing for a provider
+type DefaultPricing struct {
+	Provider        string  `yaml:"provider"`
+	InputPricePerM  float64 `yaml:"input_price_per_1m"`
+	OutputPricePerM float64 `yaml:"output_price_per_1m"`
 }
 
 // LoadFromFile loads pricing from a YAML file
@@ -32,11 +40,14 @@ func LoadFromFile(path string) (*Table, error) {
 		table.AddModel(model)
 	}
 
-	// Add default pricing if specified
-	if config.Default != nil {
-		config.Default.Name = "_default_"
-		config.Default.NormalizedName = "_default_"
-		table.AddModel(config.Default)
+	// Add provider-specific defaults
+	for _, def := range config.Defaults {
+		table.AddProviderDefault(def.Provider, def.InputPricePerM, def.OutputPricePerM)
+	}
+
+	// Add global default
+	if config.GlobalDefault != nil {
+		table.SetGlobalDefault(config.GlobalDefault.InputPricePerM, config.GlobalDefault.OutputPricePerM)
 	}
 
 	return table, nil

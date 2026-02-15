@@ -192,6 +192,14 @@ func (h *Handler) HandleStreaming(
 
 		logEntry := logging.CreateLogEntry(metadata)
 		h.pipeline.Log(logEntry)
+
+		// Gap 6: Emit streaming error metric
+		if acc.Error != nil && h.metrics != nil {
+			h.metrics.StreamErrorsTotal.WithLabelValues(
+				provider.Name(),
+				acc.Error.Type,
+			).Inc()
+		}
 	}
 }
 

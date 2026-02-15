@@ -12,6 +12,7 @@ import (
 	"github.com/preto-ai/preto-proxy/internal/logging"
 	chimiddleware "github.com/preto-ai/preto-proxy/internal/middleware"
 	"github.com/preto-ai/preto-proxy/internal/models"
+	"github.com/preto-ai/preto-proxy/internal/observability"
 	"github.com/preto-ai/preto-proxy/internal/planlimits"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
@@ -19,21 +20,31 @@ import (
 
 // Handler handles proxy requests
 type Handler struct {
-	registry   *Registry
-	logger     *zap.Logger
-	bodyLimit  int64
-	pipeline   *logging.Pipeline
-	planLimits *planlimits.Checker
+	registry         *Registry
+	logger           *zap.Logger
+	bodyLimit        int64
+	pipeline         *logging.Pipeline
+	planLimits       *planlimits.Checker
+	metrics          *observability.Metrics
+	mismatchDetector *ProviderMismatchDetector
 }
 
 // NewHandler creates a new proxy handler
-func NewHandler(registry *Registry, pipeline *logging.Pipeline, planLimits *planlimits.Checker, logger *zap.Logger) *Handler {
+func NewHandler(
+	registry *Registry,
+	pipeline *logging.Pipeline,
+	planLimits *planlimits.Checker,
+	metrics *observability.Metrics,
+	logger *zap.Logger,
+) *Handler {
 	return &Handler{
-		registry:   registry,
-		logger:     logger,
-		bodyLimit:  30 * 1024 * 1024, // 30MB body limit
-		pipeline:   pipeline,
-		planLimits: planLimits,
+		registry:         registry,
+		logger:           logger,
+		bodyLimit:        30 * 1024 * 1024, // 30MB body limit
+		pipeline:         pipeline,
+		planLimits:       planLimits,
+		metrics:          metrics,
+		mismatchDetector: NewProviderMismatchDetector(logger),
 	}
 }
 
@@ -77,6 +88,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("failed to read request body", zap.Error(err))
 		httputil.ErrorResponse(w, models.ErrBadRequestResponse("invalid request body"))
 		return
+	}
+
+	// Gap 10: Detect provider mismatch
+	modelName := provider.ExtractRequestModel(reqBody)
+	if modelName != "" {
+		if suspectedProvider, isMismatch := h.mismatchDetector.DetectMismatch(provider.Name(), modelName); isMismatch {
+			if h.metrics != nil {
+				h.metrics.ProviderMismatchTotal.WithLabelValues(
+					provider.Name(),
+					suspectedProvider,
+					modelName,
+				).Inc()
+			}
+		}
 	}
 
 	// Check if this is a streaming request

@@ -18,6 +18,15 @@ type Metrics struct {
 	RateLimitExceededTotal *prometheus.CounterVec
 	CostUSDTotal           *prometheus.CounterVec
 	PanicsTotal            prometheus.Counter
+
+	// Gap 6: Streaming error metrics
+	StreamErrorsTotal      *prometheus.CounterVec
+
+	// Gap 9: Pricing warning metrics
+	PricingWarningsTotal   *prometheus.CounterVec
+
+	// Gap 10: Provider mismatch detection
+	ProviderMismatchTotal  *prometheus.CounterVec
 }
 
 // NewMetrics creates and registers all metrics
@@ -107,6 +116,33 @@ func NewMetrics() *Metrics {
 				Name: "proxy_panics_total",
 				Help: "Total number of panics recovered",
 			},
+		),
+
+		// Gap 6: Streaming error metrics
+		StreamErrorsTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "proxy_stream_errors_total",
+				Help: "Total number of streaming errors",
+			},
+			[]string{"provider", "error_type"},
+		),
+
+		// Gap 9: Pricing warning metrics
+		PricingWarningsTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "proxy_pricing_warnings_total",
+				Help: "Total number of pricing fallback warnings",
+			},
+			[]string{"provider", "model", "fallback_type"},
+		),
+
+		// Gap 10: Provider mismatch detection
+		ProviderMismatchTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "proxy_provider_mismatch_total",
+				Help: "Total number of provider mismatch detections (model requested vs provider used)",
+			},
+			[]string{"url_provider", "model_provider", "model"},
 		),
 	}
 }
