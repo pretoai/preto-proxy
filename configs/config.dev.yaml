@@ -11,3 +11,5 @@ clickhouse:
 proxy:
   openai:
     base_url: https://openai-mock.mock.beeceptor.com  # Beeceptor mock for development
+  nvidia:
+    base_url: https://integrate.api.nvidia.com/v1  # No dev mock — calls real NVIDIA NIM

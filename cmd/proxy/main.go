@@ -144,6 +144,14 @@ func run() error {
 		zap.String("api_version", cfg.Proxy.Anthropic.DefaultAPIVersion),
 	)
 
+	// Register NVIDIA NIM provider (OpenAI-compatible)
+	nvidiaProvider, err := proxy.NewNvidiaProvider(cfg.Proxy.Nvidia.BaseURL, cfg.Proxy.Nvidia)
+	if err != nil {
+		return fmt.Errorf("failed to create nvidia provider: %w", err)
+	}
+	registry.Register(nvidiaProvider)
+	logger.Info("registered provider", zap.String("provider", "nvidia"))
+
 	// Initialize proxy handler with registry
 	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, logger)
 

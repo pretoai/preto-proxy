@@ -56,6 +56,14 @@ func NewRouter(deps *RouterDeps) http.Handler {
 		r.HandleFunc("/*", deps.ProxyHandler.ServeHTTP)
 	})
 
+	// NVIDIA NIM proxy routes (OpenAI-compatible, same middleware stack)
+	r.Route("/v1/nvidia", func(r chi.Router) {
+		r.Use(deps.AuthMiddleware.Middleware)
+		r.Use(deps.RateLimiter.Middleware)
+
+		r.HandleFunc("/*", deps.ProxyHandler.ServeHTTP)
+	})
+
 	return r
 }
 
