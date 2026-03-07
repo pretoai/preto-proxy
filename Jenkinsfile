@@ -18,7 +18,7 @@ pipeline {
 
   stages {
     stage('Lint') {
-      when { branch 'main' }
+
       steps {
         sh '''
           export PATH=$PATH:/usr/local/go/bin
@@ -32,7 +32,7 @@ pipeline {
     }
 
     stage('Test') {
-      when { branch 'main' }
+
       steps {
         sh '''
           export PATH=$PATH:/usr/local/go/bin
@@ -43,7 +43,7 @@ pipeline {
     }
 
     stage('Build & Push ECR') {
-      when { branch 'main' }
+
       steps {
         sh '''
           aws ecr get-login-password --region $AWS_REGION | \
@@ -59,7 +59,7 @@ pipeline {
     }
 
     stage('Deploy ECS') {
-      when { branch 'main' }
+
       steps {
         sh '''
           echo "Restarting preto-prod-proxy..."
