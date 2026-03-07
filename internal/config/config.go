@@ -245,7 +245,7 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("circuit_breaker.interval", "CIRCUIT_BREAKER_INTERVAL")
 
 	// Encryption
-	v.BindEnv("encryption.key", "ENCRYPTION_KEY")
+	v.BindEnv("encryption.key", "AES_ENCRYPTION_KEY")
 }
 
 func validate(cfg *Config) error {
