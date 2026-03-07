@@ -33,6 +33,7 @@ type Provider interface {
 type RequestMetadata struct {
 	RequestID         uuid.UUID
 	WorkspaceID       int64
+	APIKeyID          int64
 	RequestTimestamp  time.Time
 	ResponseTimestamp time.Time
 	Provider          string
@@ -50,6 +51,7 @@ type RequestMetadata struct {
 	ErrorType         string
 	ErrorMessage      string
 	LatencyMs         int64
+	TTFBMs            int64 // Time to first byte (streaming only)
 	UserAgent         string
 	PromptText        string
 	CompletionText    string
@@ -70,6 +72,7 @@ func ExtractMetadata(
 	metadata := &RequestMetadata{
 		RequestID:         requestID,
 		WorkspaceID:       workspaceCtx.WorkspaceID,
+		APIKeyID:          workspaceCtx.APIKeyID,
 		RequestTimestamp:  startTime,
 		ResponseTimestamp: time.Now(),
 		Provider:          provider.Name(),

@@ -103,10 +103,8 @@ func (h *Handler) HandleStreaming(
 		zap.String("target_url", targetURL.String()),
 	)
 
-	// Get provider's HTTP client
-	client := provider.HTTPClient()
-
-	resp, err := client.Do(upstreamReq)
+	// Forward request to upstream (with retry on 429/5xx, before any bytes written to client)
+	resp, err := doWithRetry(provider.HTTPClient(), upstreamReq, modifiedBody, h.logger)
 	if err != nil {
 		h.logger.Error("streaming request failed", zap.Error(err))
 		httputil.ErrorResponse(w, models.ErrServiceUnavailable)
@@ -136,9 +134,15 @@ func (h *Handler) HandleStreaming(
 	scanner := bufio.NewScanner(resp.Body)
 	var streamedChunks [][]byte
 	acc := provider.NewStreamAccumulator()
+	var ttfbMs int64
 
 	for scanner.Scan() {
 		line := scanner.Bytes()
+
+		// Capture time-to-first-byte on first non-empty chunk
+		if ttfbMs == 0 && len(line) > 0 {
+			ttfbMs = time.Since(startTime).Milliseconds()
+		}
 
 		// Write chunk immediately
 		w.Write(line)
@@ -170,6 +174,7 @@ func (h *Handler) HandleStreaming(
 		zap.String("provider", provider.Name()),
 		zap.Int("chunks", len(streamedChunks)),
 		zap.Duration("duration", duration),
+		zap.Int64("ttfb_ms", ttfbMs),
 		zap.Uint32("input_tokens", acc.InputTokens),
 		zap.Uint32("output_tokens", acc.OutputTokens),
 	)
@@ -188,6 +193,7 @@ func (h *Handler) HandleStreaming(
 			workspaceCtx,
 			requestUUID,
 			startTime,
+			ttfbMs,
 		)
 
 		logEntry := logging.CreateLogEntry(metadata)
@@ -214,10 +220,12 @@ func createStreamingMetadata(
 	workspaceCtx *models.WorkspaceContext,
 	requestID uuid.UUID,
 	startTime time.Time,
+	ttfbMs int64,
 ) *logging.RequestMetadata {
 	metadata := &logging.RequestMetadata{
 		RequestID:         requestID,
 		WorkspaceID:       workspaceCtx.WorkspaceID,
+		APIKeyID:          workspaceCtx.APIKeyID,
 		RequestTimestamp:  startTime,
 		ResponseTimestamp: time.Now(),
 		Provider:          provider.Name(),
@@ -226,6 +234,7 @@ func createStreamingMetadata(
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         r.UserAgent(),
 		LatencyMs:         time.Since(startTime).Milliseconds(),
+		TTFBMs:            ttfbMs,
 		IsStreaming:       true,
 	}
 

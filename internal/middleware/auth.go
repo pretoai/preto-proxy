@@ -52,11 +52,6 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		// Add workspace context to request context
 		ctx := context.WithValue(r.Context(), WorkspaceContextKey, workspaceCtx)
 
-		// If workspace has a stored provider key, inject it
-		if workspaceCtx.HasProviderKey {
-			r.Header.Set("Authorization", "Bearer "+workspaceCtx.ProviderKey)
-		}
-
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -91,27 +90,13 @@ func (p *OpenAIProvider) InjectRequiredHeaders(req *http.Request) {
 	// OpenAI doesn't require any special headers
 }
 
-// ShouldStream checks if the request is a streaming request
-func (p *OpenAIProvider) ShouldStream(r *http.Request) bool {
-	// Only POST requests can be streaming
-	if r.Method != http.MethodPost {
-		return false
-	}
-
-	// Parse request body to check for "stream": true
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		return false
-	}
-
-	// Restore body for later reads
-	r.Body = io.NopCloser(bytes.NewReader(body))
-
+// ShouldStream checks if the request body has "stream": true.
+// The body has already been read by the handler; no re-reading needed.
+func (p *OpenAIProvider) ShouldStream(body []byte) bool {
 	var req map[string]interface{}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return false
 	}
-
 	stream, ok := req["stream"].(bool)
 	return ok && stream
 }

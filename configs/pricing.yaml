@@ -1,6 +1,6 @@
-# OpenAI Pricing (USD per 1M tokens)
-# Last updated: February 2026
-# Source: https://openai.com/pricing
+# LLM Pricing (USD per 1M tokens)
+# Last updated: March 2026
+# Sources: openai.com/pricing, anthropic.com/pricing, build.nvidia.com/pricing
 
 models:
   # GPT-4o models
@@ -79,6 +79,19 @@ models:
     input_price_per_1m: 1.00
     output_price_per_1m: 2.00
 
+  # GPT-4o (additional snapshots)
+  - name: gpt-4o-2024-08-06
+    normalized_name: gpt-4o
+    provider: openai
+    input_price_per_1m: 2.50
+    output_price_per_1m: 10.00
+
+  - name: gpt-4o-2024-05-13
+    normalized_name: gpt-4o
+    provider: openai
+    input_price_per_1m: 5.00
+    output_price_per_1m: 15.00
+
   # O1 models
   - name: o1
     normalized_name: o1
@@ -98,18 +111,44 @@ models:
     input_price_per_1m: 3.00
     output_price_per_1m: 12.00
 
-  # Anthropic models (NEW)
+  # O3 models
+  - name: o3
+    normalized_name: o3
+    provider: openai
+    input_price_per_1m: 10.00
+    output_price_per_1m: 40.00
+
+  - name: o3-mini
+    normalized_name: o3-mini
+    provider: openai
+    input_price_per_1m: 1.10
+    output_price_per_1m: 4.40
+
+  # O4 models
+  - name: o4-mini
+    normalized_name: o4-mini
+    provider: openai
+    input_price_per_1m: 1.10
+    output_price_per_1m: 4.40
+
+  # Anthropic — Claude 4 family
   - name: claude-opus-4-5
     normalized_name: claude-opus-4-5
     provider: anthropic
-    input_price_per_1m: 5.00
-    output_price_per_1m: 25.00
+    input_price_per_1m: 15.00
+    output_price_per_1m: 75.00
 
   - name: claude-opus-4-6
     normalized_name: claude-opus-4-6
     provider: anthropic
-    input_price_per_1m: 5.00
-    output_price_per_1m: 25.00
+    input_price_per_1m: 15.00
+    output_price_per_1m: 75.00
+
+  - name: claude-sonnet-4-6
+    normalized_name: claude-sonnet-4-6
+    provider: anthropic
+    input_price_per_1m: 3.00
+    output_price_per_1m: 15.00
 
   - name: claude-sonnet-4-5-20250929
     normalized_name: claude-sonnet-4-5
@@ -129,17 +168,92 @@ models:
     input_price_per_1m: 1.00
     output_price_per_1m: 5.00
 
+  # Anthropic — Claude 3.5 family
+  - name: claude-3-5-sonnet-20241022
+    normalized_name: claude-3-5-sonnet
+    provider: anthropic
+    input_price_per_1m: 3.00
+    output_price_per_1m: 15.00
+
+  - name: claude-3-5-sonnet-20240620
+    normalized_name: claude-3-5-sonnet
+    provider: anthropic
+    input_price_per_1m: 3.00
+    output_price_per_1m: 15.00
+
+  - name: claude-3-5-haiku-20241022
+    normalized_name: claude-3-5-haiku
+    provider: anthropic
+    input_price_per_1m: 0.80
+    output_price_per_1m: 4.00
+
   - name: claude-haiku-3-5-20241022
     normalized_name: claude-haiku-3-5
     provider: anthropic
     input_price_per_1m: 0.80
     output_price_per_1m: 4.00
 
+  # Anthropic — Claude 3 family
+  - name: claude-3-opus-20240229
+    normalized_name: claude-3-opus
+    provider: anthropic
+    input_price_per_1m: 15.00
+    output_price_per_1m: 75.00
+
+  - name: claude-3-sonnet-20240229
+    normalized_name: claude-3-sonnet
+    provider: anthropic
+    input_price_per_1m: 3.00
+    output_price_per_1m: 15.00
+
   - name: claude-3-haiku-20240307
     normalized_name: claude-3-haiku
     provider: anthropic
     input_price_per_1m: 0.25
     output_price_per_1m: 1.25
+
+  # Nvidia NIM — popular models (nim.developer.nvidia.com pricing)
+  - name: meta/llama-3.1-405b-instruct
+    normalized_name: llama-3.1-405b
+    provider: nvidia
+    input_price_per_1m: 3.50
+    output_price_per_1m: 3.50
+
+  - name: meta/llama-3.1-70b-instruct
+    normalized_name: llama-3.1-70b
+    provider: nvidia
+    input_price_per_1m: 0.35
+    output_price_per_1m: 0.40
+
+  - name: meta/llama-3.1-8b-instruct
+    normalized_name: llama-3.1-8b
+    provider: nvidia
+    input_price_per_1m: 0.05
+    output_price_per_1m: 0.05
+
+  - name: meta/llama-3.3-70b-instruct
+    normalized_name: llama-3.3-70b
+    provider: nvidia
+    input_price_per_1m: 0.35
+    output_price_per_1m: 0.40
+
+  - name: mistralai/mistral-large-2-instruct
+    normalized_name: mistral-large-2
+    provider: nvidia
+    input_price_per_1m: 2.00
+    output_price_per_1m: 6.00
+
+  - name: mistralai/mixtral-8x7b-instruct-v0.1
+    normalized_name: mixtral-8x7b
+    provider: nvidia
+    input_price_per_1m: 0.24
+    output_price_per_1m: 0.24
+
+  - name: google/gemma-7b
+    normalized_name: gemma-7b
+    provider: nvidia
+    input_price_per_1m: 0.20
+    output_price_per_1m: 0.20
 
 # Per-provider default fallback pricing for unknown models
 defaults:
@@ -150,6 +264,10 @@ defaults:
   - provider: anthropic
     input_price_per_1m: 3.00
     output_price_per_1m: 15.00
+
+  - provider: nvidia
+    input_price_per_1m: 0.50
+    output_price_per_1m: 0.50
 
 # Global fallback (if provider not in defaults list)
 global_default:

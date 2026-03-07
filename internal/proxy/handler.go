@@ -104,8 +104,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Check if this is a streaming request
-	if provider.ShouldStream(r) {
+	// Check if this is a streaming request (body already read above)
+	if provider.ShouldStream(reqBody) {
 		// Route to streaming handler
 		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog)
 		return
@@ -163,11 +163,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		zap.String("target_url", targetURL.String()),
 	)
 
-	// Get provider's HTTP client
-	client := provider.HTTPClient()
-
-	// Forward request to upstream
-	resp, err := client.Do(upstreamReq)
+	// Forward request to upstream (with retry on 429/5xx)
+	resp, err := doWithRetry(provider.HTTPClient(), upstreamReq, reqBody, h.logger)
 	if err != nil {
 		h.logger.Error("upstream request failed",
 			zap.Error(err),

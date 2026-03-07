@@ -110,6 +110,7 @@ type TimeoutConfig struct {
 
 type RateLimitConfig struct {
 	RequestsPerSecond int `mapstructure:"requests_per_second"`
+	RequestsPerMinute int `mapstructure:"requests_per_minute"`
 	Burst             int `mapstructure:"burst"`
 }
 
@@ -250,6 +251,7 @@ func bindEnvVars(v *viper.Viper) {
 
 	// Rate Limit
 	v.BindEnv("rate_limit.requests_per_second", "RATE_LIMIT_REQUESTS_PER_SECOND")
+	v.BindEnv("rate_limit.requests_per_minute", "RATE_LIMIT_REQUESTS_PER_MINUTE")
 	v.BindEnv("rate_limit.burst", "RATE_LIMIT_BURST")
 
 	// Logging

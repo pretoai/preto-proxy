@@ -10,6 +10,7 @@ import (
 	"github.com/preto-ai/preto-proxy/internal/models"
 	"github.com/preto-ai/preto-proxy/internal/pricing"
 	"github.com/preto-ai/preto-proxy/pkg/clickhouse"
+	"github.com/preto-ai/preto-proxy/pkg/redis"
 	"go.uber.org/zap"
 )
 
@@ -19,6 +20,7 @@ type Pipeline struct {
 	flushChan      chan []*models.RequestLog
 	batcher        *Batcher
 	chClient       *clickhouse.Client
+	redis          *redis.Client
 	costCalc       *CostCalculator
 	circuitBreaker *CircuitBreaker
 	logger         *zap.Logger
@@ -33,6 +35,7 @@ func NewPipeline(
 	cfg config.LoggingConfig,
 	cbCfg config.CircuitBreakerConfig,
 	chClient *clickhouse.Client,
+	redisClient *redis.Client,
 	pricingTable *pricing.Table,
 	logger *zap.Logger,
 ) *Pipeline {
@@ -49,6 +52,7 @@ func NewPipeline(
 		flushChan:      flushChan,
 		batcher:        batcher,
 		chClient:       chClient,
+		redis:          redisClient,
 		costCalc:       costCalc,
 		circuitBreaker: circuitBreaker,
 		logger:         logger,
@@ -120,6 +124,13 @@ func (p *Pipeline) Log(entry *models.RequestLog) {
 		)
 	}
 
+	// Increment monthly cost counter in Redis so plan-limit checks stay current.
+	// Fire-and-forget; never blocks the request path.
+	if entry.CostUSD > 0 && p.redis != nil {
+		costCents := int64(entry.CostUSD * 100)
+		go p.incrementMonthlyCost(entry.WorkspaceID, costCents)
+	}
+
 	// Non-blocking send
 	select {
 	case p.logChan <- entry:
@@ -130,6 +141,29 @@ func (p *Pipeline) Log(entry *models.RequestLog) {
 			zap.String("request_id", entry.RequestID.String()),
 		)
 	}
+}
+
+// MonthlyCostKey returns the Redis key for workspace monthly cost accumulation.
+// Exported so the keystore can read the same key without duplicating the format.
+func MonthlyCostKey(workspaceID int64) string {
+	return fmt.Sprintf("monthly_cost_cents:%d:%s", workspaceID, time.Now().Format("2006-01"))
+}
+
+// incrementMonthlyCost atomically adds cents to the workspace's monthly cost counter.
+func (p *Pipeline) incrementMonthlyCost(workspaceID int64, cents int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	key := MonthlyCostKey(workspaceID)
+	if err := p.redis.Client().IncrBy(ctx, key, cents).Err(); err != nil {
+		p.logger.Warn("failed to increment monthly cost counter",
+			zap.Int64("workspace_id", workspaceID),
+			zap.Error(err),
+		)
+		return
+	}
+	// Keep the key alive for 60 days (covers the full month + a buffer)
+	p.redis.Expire(ctx, key, 60*24*time.Hour)
 }
 
 // batchCollector collects logs and batches them
@@ -237,32 +271,30 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 	defer cancel()
 
 	// Prepare batch insert
+	// Column list matches clickhouse_schema.sql llm_requests table.
+	// Cost is stored as cents (uint32) for precision; cost_usd from pricing
+	// is multiplied by 100 and rounded.
 	stmt, err := p.chClient.Conn().PrepareBatch(ctx, `
 		INSERT INTO llm_requests (
 			request_id,
 			workspace_id,
-			request_timestamp,
-			response_timestamp,
+			api_key_id,
+			timestamp,
 			provider,
-			endpoint,
-			method,
-			http_status,
-			model_requested,
-			model_used,
+			model,
+			feature,
 			prompt_tokens,
 			completion_tokens,
 			total_tokens,
-			cost_usd,
-			prompt_hash,
-			is_streaming,
+			prompt_cost_cents,
+			completion_cost_cents,
+			total_cost_cents,
 			status,
-			error_type,
-			error_message,
 			latency_ms,
-			user_agent,
-			prompt_text,
-			completion_text,
-			created_at
+			ttfb_ms,
+			error_message,
+			prompt_hash,
+			is_streaming
 		)
 	`)
 
@@ -272,31 +304,48 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 
 	// Append all entries
 	for _, entry := range batch {
+		// Derive per-part cost cents from total; split proportionally by token counts.
+		// If no token data, attribute all cost to completion.
+		var promptCostCents, completionCostCents uint32
+		totalCostCents := uint32(entry.CostUSD * 100)
+		if entry.TotalTokens > 0 {
+			ratio := float64(entry.PromptTokens) / float64(entry.TotalTokens)
+			promptCostCents = uint32(float64(totalCostCents) * ratio)
+			completionCostCents = totalCostCents - promptCostCents
+		} else {
+			completionCostCents = totalCostCents
+		}
+
+		// Map proxy "success"/"error" status string to HTTP status uint16.
+		var httpStatus uint16
+		if entry.HTTPStatus > 0 {
+			httpStatus = uint16(entry.HTTPStatus)
+		} else if entry.Status == "success" {
+			httpStatus = 200
+		} else {
+			httpStatus = 500
+		}
+
 		err := stmt.Append(
-			entry.RequestID,
-			entry.WorkspaceID,
+			entry.RequestID.String(),
+			uint32(entry.WorkspaceID),
+			uint32(entry.APIKeyID),
 			entry.RequestTimestamp,
-			entry.ResponseTimestamp,
 			entry.Provider,
-			entry.Endpoint,
-			entry.Method,
-			entry.HTTPStatus,
-			entry.ModelRequested,
 			entry.ModelUsed,
-			entry.PromptTokens,
-			entry.CompletionTokens,
-			entry.TotalTokens,
-			entry.CostUSD,
+			entry.Endpoint, // feature = endpoint path
+			uint32(entry.PromptTokens),
+			uint32(entry.CompletionTokens),
+			uint32(entry.TotalTokens),
+			promptCostCents,
+			completionCostCents,
+			totalCostCents,
+			httpStatus,
+			uint32(entry.LatencyMs),
+			uint32(entry.TTFBMs),
+			entry.ErrorMessage,
 			entry.PromptHash,
 			entry.IsStreaming,
-			entry.Status,
-			entry.ErrorType,
-			entry.ErrorMessage,
-			entry.LatencyMs,
-			entry.UserAgent,
-			entry.PromptText,
-			entry.CompletionText,
-			time.Now(),
 		)
 
 		if err != nil {

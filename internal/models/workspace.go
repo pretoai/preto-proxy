@@ -26,5 +26,6 @@ type WorkspaceContext struct {
 	PlanLimit            int64
 	CurrentUsage         int64
 	HasProviderKey       bool
-	ProviderKey          string // Decrypted provider key (if using stored keys)
+	ProviderKey          string            // Decrypted provider key (if using stored keys) — legacy, kept for backwards compat
+	ProviderKeys         map[string]string // provider name → decrypted key (all active stored keys)
 }

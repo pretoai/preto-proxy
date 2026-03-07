@@ -75,6 +75,7 @@ func CreateLogEntry(metadata *RequestMetadata) *models.RequestLog {
 	return &models.RequestLog{
 		RequestID:         metadata.RequestID,
 		WorkspaceID:       metadata.WorkspaceID,
+		APIKeyID:          metadata.APIKeyID,
 		RequestTimestamp:  metadata.RequestTimestamp,
 		ResponseTimestamp: metadata.ResponseTimestamp,
 		Provider:          metadata.Provider,
@@ -92,6 +93,7 @@ func CreateLogEntry(metadata *RequestMetadata) *models.RequestLog {
 		ErrorType:         metadata.ErrorType,
 		ErrorMessage:      metadata.ErrorMessage,
 		LatencyMs:         metadata.LatencyMs,
+		TTFBMs:            metadata.TTFBMs,
 		UserAgent:         metadata.UserAgent,
 		PromptText:        metadata.PromptText,
 		CompletionText:    metadata.CompletionText,

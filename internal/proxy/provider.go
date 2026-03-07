@@ -48,7 +48,7 @@ type Provider interface {
 	CustomerAuthHeaderName() string
 
 	// Request analysis
-	ShouldStream(r *http.Request) bool
+	ShouldStream(body []byte) bool
 	ExtractRequestModel(body []byte) string
 
 	// Response parsing (non-streaming)

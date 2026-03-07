@@ -74,6 +74,7 @@ proxy:
 
 rate_limit:
   requests_per_second: 1000
+  requests_per_minute: 30000
   burst: 1200
 
 logging:

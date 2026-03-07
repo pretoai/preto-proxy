@@ -51,12 +51,22 @@ func (s *HeaderSanitizer) SanitizeAndInject(
 			return "", fmt.Errorf("no provider key available for %s", s.provider.Name())
 		}
 
+		// Look up the key for this specific provider
+		providerKey := workspaceCtx.ProviderKeys[s.provider.Name()]
+		if providerKey == "" {
+			// Fall back to legacy field (OpenAI only)
+			providerKey = workspaceCtx.ProviderKey
+		}
+		if providerKey == "" {
+			return "", fmt.Errorf("no stored key found for provider %s", s.provider.Name())
+		}
+
 		// Step 3: Strip ALL auth headers (we're injecting our own)
 		s.stripAllAuthHeaders(req)
 
 		// Step 4: Inject stored key in provider-specific format
 		authHeaderName := s.provider.AuthHeaderName()
-		authHeaderValue := s.provider.FormatAuthHeader(workspaceCtx.ProviderKey)
+		authHeaderValue := s.provider.FormatAuthHeader(providerKey)
 		req.Header.Set(authHeaderName, authHeaderValue)
 	}
 

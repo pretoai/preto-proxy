@@ -10,6 +10,7 @@ import (
 type RequestLog struct {
 	RequestID         uuid.UUID
 	WorkspaceID       int64
+	APIKeyID          int64
 	RequestTimestamp  time.Time
 	ResponseTimestamp time.Time
 
@@ -43,6 +44,7 @@ type RequestLog struct {
 
 	// Performance
 	LatencyMs int64
+	TTFBMs    int64 // Time to first byte (streaming only)
 
 	// Headers
 	UserAgent string

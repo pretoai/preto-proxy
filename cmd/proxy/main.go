@@ -116,6 +116,7 @@ func run() error {
 		cfg.Logging,
 		cfg.CircuitBreaker,
 		chClient,
+		redisClient,
 		pricingTable,
 		logger,
 	)

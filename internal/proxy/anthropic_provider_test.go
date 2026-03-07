@@ -149,10 +149,7 @@ func TestAnthropicProvider_ShouldStream(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest("POST", "/v1/messages", bytes.NewBufferString(tt.requestBody))
-			req.Header.Set("Content-Type", "application/json")
-
-			got := provider.ShouldStream(req)
+			got := provider.ShouldStream([]byte(tt.requestBody))
 			if got != tt.expectedStream {
 				t.Errorf("ShouldStream() = %v, want %v", got, tt.expectedStream)
 			}
