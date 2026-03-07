@@ -41,9 +41,11 @@ func (p *NvidiaProvider) Name() string {
 	return "nvidia"
 }
 
-// RewritePath strips the /v1/nvidia prefix before forwarding upstream.
+// RewritePath rewrites the proxy path for NVIDIA NIM upstream.
+// Replaces /v1/nvidia prefix with /v1 since NVIDIA's API lives at
+// https://integrate.api.nvidia.com/v1/... (not /v1/nvidia/...).
 // Input:  "/v1/nvidia/chat/completions"
 // Output: "/v1/chat/completions"
 func (p *NvidiaProvider) RewritePath(proxyPath string) string {
-	return strings.TrimPrefix(proxyPath, "/v1/nvidia")
+	return strings.Replace(proxyPath, "/v1/nvidia", "/v1", 1)
 }
