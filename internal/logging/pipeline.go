@@ -112,6 +112,7 @@ func (p *Pipeline) Log(entry *models.RequestLog) {
 	// Calculate cost
 	if entry.PromptTokens > 0 || entry.CompletionTokens > 0 {
 		entry.CostUSD = p.costCalc.CalculateCost(
+			entry.Provider,
 			entry.ModelRequested,
 			entry.ModelUsed,
 			entry.PromptTokens,

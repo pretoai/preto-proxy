@@ -1,72 +1,50 @@
 package proxy
 
 import (
-	"net/http/httptest"
 	"testing"
 )
 
-func TestOpenAIProvider_RewriteRequest(t *testing.T) {
-	provider, err := NewOpenAIProvider("https://api.openai.com")
+func TestOpenAIProvider_RewritePath(t *testing.T) {
+	provider, err := newTestOpenAIProvider()
 	if err != nil {
 		t.Fatalf("failed to create provider: %v", err)
 	}
 
 	tests := []struct {
-		name        string
-		inputPath   string
+		name         string
+		inputPath    string
 		expectedPath string
-		expectError bool
 	}{
 		{
-			name:        "rewrites chat completions",
-			inputPath:   "/v1/openai/chat/completions",
-			expectedPath: "/v1/chat/completions",
-			expectError: false,
+			name:         "rewrites chat completions",
+			inputPath:    "/v1/openai/chat/completions",
+			expectedPath: "/chat/completions",
 		},
 		{
-			name:        "rewrites embeddings",
-			inputPath:   "/v1/openai/embeddings",
-			expectedPath: "/v1/embeddings",
-			expectError: false,
+			name:         "rewrites embeddings",
+			inputPath:    "/v1/openai/embeddings",
+			expectedPath: "/embeddings",
 		},
 		{
-			name:        "invalid path without prefix",
-			inputPath:   "/v1/chat/completions",
-			expectError: true,
+			name:         "rewrites models endpoint",
+			inputPath:    "/v1/openai/models",
+			expectedPath: "/models",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest("POST", tt.inputPath, nil)
+			got := provider.RewritePath(tt.inputPath)
 
-			targetURL, err := provider.RewriteRequest(req)
-
-			if tt.expectError {
-				if err == nil {
-					t.Error("expected error but got none")
-				}
-				return
-			}
-
-			if err != nil {
-				t.Errorf("unexpected error: %v", err)
-				return
-			}
-
-			if targetURL.Path != tt.expectedPath {
-				t.Errorf("expected path %s, got %s", tt.expectedPath, targetURL.Path)
-			}
-
-			if targetURL.Host != "api.openai.com" {
-				t.Errorf("expected host api.openai.com, got %s", targetURL.Host)
+			if got != tt.expectedPath {
+				t.Errorf("expected path %s, got %s", tt.expectedPath, got)
 			}
 		})
 	}
 }
 
 func TestOpenAIProvider_NormalizeModelName(t *testing.T) {
-	provider, _ := NewOpenAIProvider("https://api.openai.com")
+	provider, _ := newTestOpenAIProvider()
 
 	tests := []struct {
 		input    string
@@ -92,9 +70,55 @@ func TestOpenAIProvider_NormalizeModelName(t *testing.T) {
 }
 
 func TestOpenAIProvider_Name(t *testing.T) {
-	provider, _ := NewOpenAIProvider("https://api.openai.com")
+	provider, _ := newTestOpenAIProvider()
 
 	if got := provider.Name(); got != "openai" {
 		t.Errorf("expected provider name 'openai', got '%s'", got)
+	}
+}
+
+func TestOpenAIProvider_AuthHeaderName(t *testing.T) {
+	provider, _ := newTestOpenAIProvider()
+
+	if got := provider.AuthHeaderName(); got != "Authorization" {
+		t.Errorf("expected auth header 'Authorization', got '%s'", got)
+	}
+}
+
+func TestOpenAIProvider_FormatAuthHeader(t *testing.T) {
+	provider, _ := newTestOpenAIProvider()
+
+	tests := []struct {
+		name     string
+		apiKey   string
+		expected string
+	}{
+		{
+			name:     "formats with Bearer prefix",
+			apiKey:   "sk-123456",
+			expected: "Bearer sk-123456",
+		},
+		{
+			name:     "adds Bearer to any key",
+			apiKey:   "test-key",
+			expected: "Bearer test-key",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := provider.FormatAuthHeader(tt.apiKey)
+			if got != tt.expected {
+				t.Errorf("FormatAuthHeader(%s) = %s, want %s", tt.apiKey, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestOpenAIProvider_CustomerAuthHeaderName(t *testing.T) {
+	provider, _ := newTestOpenAIProvider()
+
+	if got := provider.CustomerAuthHeaderName(); got != "Authorization" {
+		t.Errorf("expected customer auth header 'Authorization', got '%s'", got)
 	}
 }

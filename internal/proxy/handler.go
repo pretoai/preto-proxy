@@ -2,17 +2,17 @@ package proxy
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
-	"github.com/preto-ai/preto-proxy/internal/config"
 	"github.com/preto-ai/preto-proxy/internal/logging"
 	chimiddleware "github.com/preto-ai/preto-proxy/internal/middleware"
 	"github.com/preto-ai/preto-proxy/internal/models"
+	"github.com/preto-ai/preto-proxy/internal/observability"
 	"github.com/preto-ai/preto-proxy/internal/planlimits"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
@@ -20,31 +20,31 @@ import (
 
 // Handler handles proxy requests
 type Handler struct {
-	provider      Provider
-	client        *http.Client
-	logger        *zap.Logger
-	bodyLimit     int64
-	pipeline      *logging.Pipeline
-	planLimits    *planlimits.Checker
+	registry         *Registry
+	logger           *zap.Logger
+	bodyLimit        int64
+	pipeline         *logging.Pipeline
+	planLimits       *planlimits.Checker
+	metrics          *observability.Metrics
+	mismatchDetector *ProviderMismatchDetector
 }
 
 // NewHandler creates a new proxy handler
-func NewHandler(provider Provider, cfg config.OpenAIConfig, pipeline *logging.Pipeline, planLimits *planlimits.Checker, logger *zap.Logger) *Handler {
-	transport := NewTransport(cfg)
-
+func NewHandler(
+	registry *Registry,
+	pipeline *logging.Pipeline,
+	planLimits *planlimits.Checker,
+	metrics *observability.Metrics,
+	logger *zap.Logger,
+) *Handler {
 	return &Handler{
-		provider: provider,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   cfg.Timeout.Read,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-		logger:     logger,
-		bodyLimit:  30 * 1024 * 1024, // 30MB body limit
-		pipeline:   pipeline,
-		planLimits: planLimits,
+		registry:         registry,
+		logger:           logger,
+		bodyLimit:        30 * 1024 * 1024, // 30MB body limit
+		pipeline:         pipeline,
+		planLimits:       planLimits,
+		metrics:          metrics,
+		mismatchDetector: NewProviderMismatchDetector(logger),
 	}
 }
 
@@ -65,13 +65,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Resolve provider from URL path
+	provider, err := h.registry.ResolveFromPath(r.URL.Path)
+	if err != nil {
+		h.logger.Error("failed to resolve provider",
+			zap.Error(err),
+			zap.String("path", r.URL.Path),
+		)
+		httputil.ErrorResponse(w, models.ErrBadRequestResponse("unknown provider"))
+		return
+	}
+
 	// Check plan limits (never blocks, just controls logging)
 	shouldLog := h.planLimits.CheckPlanLimit(r.Context(), workspaceCtx)
 
 	// Add Preto headers to response
 	AddProxyHeaders(w, requestID)
 
-	// Read request body for logging
+	// Read request body for logging and processing
 	reqBody, err := logging.ReadRequestBody(r)
 	if err != nil {
 		h.logger.Error("failed to read request body", zap.Error(err))
@@ -79,22 +90,34 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Gap 10: Detect provider mismatch
+	modelName := provider.ExtractRequestModel(reqBody)
+	if modelName != "" {
+		if suspectedProvider, isMismatch := h.mismatchDetector.DetectMismatch(provider.Name(), modelName); isMismatch {
+			if h.metrics != nil {
+				h.metrics.ProviderMismatchTotal.WithLabelValues(
+					provider.Name(),
+					suspectedProvider,
+					modelName,
+				).Inc()
+			}
+		}
+	}
+
 	// Check if this is a streaming request
-	if h.provider.ShouldStream(r) {
+	if provider.ShouldStream(r) {
 		// Route to streaming handler
-		h.HandleStreaming(w, r, requestID, workspaceCtx, reqBody, startTime)
+		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog)
 		return
 	}
 
-	// Rewrite request URL for upstream
-	targetURL, err := h.provider.RewriteRequest(r)
-	if err != nil {
-		h.logger.Error("failed to rewrite request",
-			zap.Error(err),
-			zap.String("request_id", requestID),
-		)
-		httputil.ErrorResponse(w, models.ErrBadRequestResponse(err.Error()))
-		return
+	// Construct upstream URL from provider's base + rewritten path
+	upstreamPath := provider.RewritePath(r.URL.Path)
+	targetURL := &url.URL{
+		Scheme:   provider.BaseURL().Scheme,
+		Host:     provider.BaseURL().Host,
+		Path:     upstreamPath,
+		RawQuery: r.URL.RawQuery,
 	}
 
 	// Create upstream request
@@ -113,32 +136,43 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Sanitize and copy headers
-	upstreamReq.Header = SanitizeRequestHeaders(r)
-
-	// Set timeout context based on request type
-	ctx := r.Context()
-	if h.provider.ShouldStream(r) {
-		// Longer timeout for streaming
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 300*time.Second)
-		defer cancel()
-		upstreamReq = upstreamReq.WithContext(ctx)
+	// Copy original headers first
+	for key, values := range r.Header {
+		for _, value := range values {
+			upstreamReq.Header.Add(key, value)
+		}
 	}
 
-	// Forward request to upstream
-	h.logger.Debug("forwarding request",
+	// Sanitize headers and inject auth using provider-aware logic
+	sanitizer := NewHeaderSanitizer(provider)
+	authMode, err := sanitizer.SanitizeAndInject(upstreamReq, workspaceCtx)
+	if err != nil {
+		h.logger.Error("header sanitization failed",
+			zap.Error(err),
+			zap.String("provider", provider.Name()),
+			zap.String("request_id", requestID),
+		)
+		httputil.ErrorResponse(w, models.ErrUnauthorized)
+		return
+	}
+
+	h.logger.Debug("request prepared",
 		zap.String("request_id", requestID),
-		zap.String("method", r.Method),
+		zap.String("provider", provider.Name()),
+		zap.String("auth_mode", authMode),
 		zap.String("target_url", targetURL.String()),
-		zap.String("provider", h.provider.Name()),
 	)
 
-	resp, err := h.client.Do(upstreamReq)
+	// Get provider's HTTP client
+	client := provider.HTTPClient()
+
+	// Forward request to upstream
+	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		h.logger.Error("upstream request failed",
 			zap.Error(err),
 			zap.String("request_id", requestID),
+			zap.String("provider", provider.Name()),
 			zap.String("target_url", targetURL.String()),
 		)
 		httputil.ErrorResponse(w, models.ErrServiceUnavailable)
@@ -173,12 +207,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	duration := time.Since(startTime)
 	h.logger.Info("request completed",
 		zap.String("request_id", requestID),
+		zap.String("provider", provider.Name()),
 		zap.Int("status", resp.StatusCode),
 		zap.Int("bytes", written),
 		zap.Duration("duration", duration),
 	)
 
-	// Phase 3: Send to async logging pipeline (if within plan limits)
+	// Send to async logging pipeline (if within plan limits)
 	if shouldLog && h.pipeline != nil {
 		// Create mock response for metadata extraction
 		mockResp := &http.Response{
@@ -186,8 +221,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Header:     resp.Header,
 		}
 
-		// Extract metadata
-		metadata, err := logging.ExtractMetadata(r, mockResp, reqBody, respBody, workspaceCtx, requestUUID, startTime)
+		// Extract metadata using provider interface
+		// Create adapter to convert proxy.Provider to logging.Provider
+		adapter := &providerAdapter{provider: provider}
+		metadata, err := logging.ExtractMetadata(
+			r,
+			mockResp,
+			reqBody,
+			respBody,
+			adapter,
+			workspaceCtx,
+			requestUUID,
+			startTime,
+		)
 		if err != nil {
 			h.logger.Warn("failed to extract metadata", zap.Error(err))
 		} else {

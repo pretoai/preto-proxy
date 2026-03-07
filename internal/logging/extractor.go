@@ -9,6 +9,26 @@ import (
 	"github.com/preto-ai/preto-proxy/internal/models"
 )
 
+// TokenUsage represents extracted token counts
+// Matches proxy.TokenUsage to avoid conversion
+type TokenUsage struct {
+	InputTokens  uint32
+	OutputTokens uint32
+	TotalTokens  uint32
+	Model        string
+}
+
+// Provider interface for metadata extraction (avoid circular dependency)
+// This is a subset of the full proxy.Provider interface
+type Provider interface {
+	Name() string
+	ExtractRequestModel(body []byte) string
+	ExtractUsage(statusCode int, body []byte) TokenUsage
+	ExtractErrorCode(statusCode int, body []byte) string
+	ExtractPromptContent(body []byte) string
+	ExtractCompletionContent(body []byte) string
+}
+
 // RequestMetadata holds extracted metadata from request/response
 type RequestMetadata struct {
 	RequestID         uuid.UUID
@@ -35,105 +55,67 @@ type RequestMetadata struct {
 	CompletionText    string
 }
 
-// ExtractMetadata extracts metadata from request and response
-// Gap #9: Handles both success AND error responses
+// ExtractMetadata extracts metadata from request and response using provider interface
 func ExtractMetadata(
 	req *http.Request,
 	resp *http.Response,
 	reqBody []byte,
 	respBody []byte,
+	provider Provider,
 	workspaceCtx *models.WorkspaceContext,
 	requestID uuid.UUID,
 	startTime time.Time,
 ) (*RequestMetadata, error) {
 
 	metadata := &RequestMetadata{
-		RequestID:        requestID,
-		WorkspaceID:      workspaceCtx.WorkspaceID,
-		RequestTimestamp: startTime,
+		RequestID:         requestID,
+		WorkspaceID:       workspaceCtx.WorkspaceID,
+		RequestTimestamp:  startTime,
 		ResponseTimestamp: time.Now(),
-		Provider:         "openai",
-		Endpoint:         req.URL.Path,
-		Method:           req.Method,
-		HTTPStatus:       resp.StatusCode,
-		UserAgent:        req.UserAgent(),
-		LatencyMs:        time.Since(startTime).Milliseconds(),
+		Provider:          provider.Name(),
+		Endpoint:          req.URL.Path,
+		Method:            req.Method,
+		HTTPStatus:        resp.StatusCode,
+		UserAgent:         req.UserAgent(),
+		LatencyMs:         time.Since(startTime).Milliseconds(),
 	}
 
-	// Parse request body
+	// Extract model from request using provider
+	metadata.ModelRequested = provider.ExtractRequestModel(reqBody)
+
+	// Check if streaming (from request body)
 	var reqData map[string]interface{}
 	if err := json.Unmarshal(reqBody, &reqData); err == nil {
-		// Extract model from request
-		if model, ok := reqData["model"].(string); ok {
-			metadata.ModelRequested = model
-		}
-
-		// Check if streaming
 		if stream, ok := reqData["stream"].(bool); ok {
 			metadata.IsStreaming = stream
 		}
-
-		// Extract messages for prompt hash
-		if messages, ok := reqData["messages"]; ok {
-			metadata.PromptHash = HashPrompt(messages)
-
-			// Extract prompt text if logging is enabled
-			if workspaceCtx.PromptLoggingEnabled {
-				if messagesJSON, err := json.Marshal(messages); err == nil {
-					metadata.PromptText = string(messagesJSON)
-				}
-			}
-		}
 	}
 
-	// Gap #9: Handle both success and error responses
+	// Handle success vs error responses
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		// Success response
 		metadata.Status = "success"
 
-		var respData map[string]interface{}
-		if err := json.Unmarshal(respBody, &respData); err == nil {
-			// Extract model used
-			if model, ok := respData["model"].(string); ok {
-				metadata.ModelUsed = model
-			}
+		// Extract usage using provider
+		usage := provider.ExtractUsage(resp.StatusCode, respBody)
+		metadata.PromptTokens = int(usage.InputTokens)
+		metadata.CompletionTokens = int(usage.OutputTokens)
+		metadata.TotalTokens = int(usage.TotalTokens)
+		metadata.ModelUsed = usage.Model
 
-			// Extract usage
-			if usage, ok := respData["usage"].(map[string]interface{}); ok {
-				if promptTokens, ok := usage["prompt_tokens"].(float64); ok {
-					metadata.PromptTokens = int(promptTokens)
-				}
-				if completionTokens, ok := usage["completion_tokens"].(float64); ok {
-					metadata.CompletionTokens = int(completionTokens)
-				}
-				if totalTokens, ok := usage["total_tokens"].(float64); ok {
-					metadata.TotalTokens = int(totalTokens)
-				}
-			}
-
-			// Extract completion text if logging is enabled
-			if workspaceCtx.PromptLoggingEnabled {
-				if choices, ok := respData["choices"].([]interface{}); ok && len(choices) > 0 {
-					if choice, ok := choices[0].(map[string]interface{}); ok {
-						if message, ok := choice["message"].(map[string]interface{}); ok {
-							if content, ok := message["content"].(string); ok {
-								metadata.CompletionText = content
-							}
-						}
-					}
-				}
-			}
+		// Extract completion text if logging enabled
+		if workspaceCtx.PromptLoggingEnabled {
+			metadata.CompletionText = provider.ExtractCompletionContent(respBody)
 		}
 	} else {
-		// Gap #9: Error response
+		// Error response
 		metadata.Status = "error"
+		metadata.ErrorType = provider.ExtractErrorCode(resp.StatusCode, respBody)
 
+		// Extract error message
 		var errData map[string]interface{}
 		if err := json.Unmarshal(respBody, &errData); err == nil {
 			if errorObj, ok := errData["error"].(map[string]interface{}); ok {
-				if errType, ok := errorObj["type"].(string); ok {
-					metadata.ErrorType = errType
-				}
 				if errMsg, ok := errorObj["message"].(string); ok {
 					metadata.ErrorMessage = errMsg
 				}
@@ -141,8 +123,7 @@ func ExtractMetadata(
 		}
 
 		// Fallback to generic error if parsing failed
-		if metadata.ErrorType == "" {
-			metadata.ErrorType = "http_error"
+		if metadata.ErrorMessage == "" {
 			metadata.ErrorMessage = http.StatusText(resp.StatusCode)
 		}
 	}
@@ -150,6 +131,16 @@ func ExtractMetadata(
 	// If model used is not set, use requested model
 	if metadata.ModelUsed == "" {
 		metadata.ModelUsed = metadata.ModelRequested
+	}
+
+	// Extract prompt content for hashing
+	if promptContent := provider.ExtractPromptContent(reqBody); promptContent != "" {
+		metadata.PromptHash = HashPrompt(promptContent)
+
+		// Store prompt text if logging enabled
+		if workspaceCtx.PromptLoggingEnabled {
+			metadata.PromptText = promptContent
+		}
 	}
 
 	return metadata, nil

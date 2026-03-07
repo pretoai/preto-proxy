@@ -64,15 +64,36 @@ type RedisConfig struct {
 }
 
 type ProxyConfig struct {
-	OpenAI OpenAIConfig `mapstructure:"openai"`
+	OpenAI    OpenAIConfig    `mapstructure:"openai"`
+	Anthropic AnthropicConfig `mapstructure:"anthropic"`
+	Nvidia    NvidiaConfig    `mapstructure:"nvidia"`
+}
+
+// NvidiaConfig holds configuration for the NVIDIA NIM provider.
+// NVIDIA uses the same OpenAI-compatible HTTP semantics, so the fields mirror OpenAIConfig.
+type NvidiaConfig struct {
+	BaseURL         string        `mapstructure:"base_url"`
+	Timeout         TimeoutConfig `mapstructure:"timeout"`
+	MaxIdleConns    int           `mapstructure:"max_idle_conns"`
+	MaxConnsPerHost int           `mapstructure:"max_conns_per_host"`
+	IdleConnTimeout time.Duration `mapstructure:"idle_conn_timeout"`
 }
 
 type OpenAIConfig struct {
-	BaseURL            string          `mapstructure:"base_url"`
-	Timeout            TimeoutConfig   `mapstructure:"timeout"`
-	MaxIdleConns       int             `mapstructure:"max_idle_conns"`
-	MaxConnsPerHost    int             `mapstructure:"max_conns_per_host"`
-	IdleConnTimeout    time.Duration   `mapstructure:"idle_conn_timeout"`
+	BaseURL         string        `mapstructure:"base_url"`
+	Timeout         TimeoutConfig `mapstructure:"timeout"`
+	MaxIdleConns    int           `mapstructure:"max_idle_conns"`
+	MaxConnsPerHost int           `mapstructure:"max_conns_per_host"`
+	IdleConnTimeout time.Duration `mapstructure:"idle_conn_timeout"`
+}
+
+type AnthropicConfig struct {
+	BaseURL           string        `mapstructure:"base_url"`
+	DefaultAPIVersion string        `mapstructure:"default_api_version"`
+	Timeout           TimeoutConfig `mapstructure:"timeout"`
+	MaxIdleConns      int           `mapstructure:"max_idle_conns"`
+	MaxConnsPerHost   int           `mapstructure:"max_conns_per_host"`
+	IdleConnTimeout   time.Duration `mapstructure:"idle_conn_timeout"`
 }
 
 type TimeoutConfig struct {
@@ -180,7 +201,7 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("redis.max_retries", "REDIS_MAX_RETRIES")
 	v.BindEnv("redis.pool_size", "REDIS_POOL_SIZE")
 
-	// Proxy
+	// Proxy - OpenAI
 	v.BindEnv("proxy.openai.base_url", "OPENAI_BASE_URL")
 	v.BindEnv("proxy.openai.timeout.connect", "OPENAI_TIMEOUT_CONNECT")
 	v.BindEnv("proxy.openai.timeout.read", "OPENAI_TIMEOUT_READ")
@@ -188,6 +209,25 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("proxy.openai.timeout.body", "OPENAI_TIMEOUT_BODY")
 	v.BindEnv("proxy.openai.max_idle_conns", "OPENAI_MAX_IDLE_CONNS")
 	v.BindEnv("proxy.openai.max_conns_per_host", "OPENAI_MAX_CONNS_PER_HOST")
+
+	// Proxy - NVIDIA NIM
+	v.BindEnv("proxy.nvidia.base_url", "NVIDIA_BASE_URL")
+	v.BindEnv("proxy.nvidia.timeout.connect", "NVIDIA_TIMEOUT_CONNECT")
+	v.BindEnv("proxy.nvidia.timeout.read", "NVIDIA_TIMEOUT_READ")
+	v.BindEnv("proxy.nvidia.timeout.stream", "NVIDIA_TIMEOUT_STREAM")
+	v.BindEnv("proxy.nvidia.timeout.body", "NVIDIA_TIMEOUT_BODY")
+	v.BindEnv("proxy.nvidia.max_idle_conns", "NVIDIA_MAX_IDLE_CONNS")
+	v.BindEnv("proxy.nvidia.max_conns_per_host", "NVIDIA_MAX_CONNS_PER_HOST")
+
+	// Proxy - Anthropic
+	v.BindEnv("proxy.anthropic.base_url", "ANTHROPIC_BASE_URL")
+	v.BindEnv("proxy.anthropic.default_api_version", "ANTHROPIC_DEFAULT_API_VERSION")
+	v.BindEnv("proxy.anthropic.timeout.connect", "ANTHROPIC_TIMEOUT_CONNECT")
+	v.BindEnv("proxy.anthropic.timeout.read", "ANTHROPIC_TIMEOUT_READ")
+	v.BindEnv("proxy.anthropic.timeout.stream", "ANTHROPIC_TIMEOUT_STREAM")
+	v.BindEnv("proxy.anthropic.timeout.body", "ANTHROPIC_TIMEOUT_BODY")
+	v.BindEnv("proxy.anthropic.max_idle_conns", "ANTHROPIC_MAX_IDLE_CONNS")
+	v.BindEnv("proxy.anthropic.max_conns_per_host", "ANTHROPIC_MAX_CONNS_PER_HOST")
 
 	// Rate Limit
 	v.BindEnv("rate_limit.requests_per_second", "RATE_LIMIT_REQUESTS_PER_SECOND")
@@ -231,6 +271,11 @@ func validate(cfg *Config) error {
 
 	if len(cfg.Encryption.Key) != 32 {
 		return fmt.Errorf("encryption key must be exactly 32 characters")
+	}
+
+	// Validate Anthropic API version is set
+	if cfg.Proxy.Anthropic.DefaultAPIVersion == "" {
+		return fmt.Errorf("anthropic default_api_version is required")
 	}
 
 	return nil

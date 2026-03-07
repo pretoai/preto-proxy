@@ -2,29 +2,58 @@ package pricing
 
 import (
 	"fmt"
+	"regexp"
 	"sync"
+
+	"github.com/preto-ai/preto-proxy/internal/observability"
+	"go.uber.org/zap"
 )
 
 // ModelPricing holds pricing information for a specific model
 type ModelPricing struct {
-	Name               string  `yaml:"name"`
-	NormalizedName     string  `yaml:"normalized_name"`
-	Provider           string  `yaml:"provider"`
-	InputPricePerM     float64 `yaml:"input_price_per_1m"`
-	OutputPricePerM    float64 `yaml:"output_price_per_1m"`
+	Name            string  `yaml:"name"`
+	NormalizedName  string  `yaml:"normalized_name"`
+	Provider        string  `yaml:"provider"`
+	InputPricePerM  float64 `yaml:"input_price_per_1m"`
+	OutputPricePerM float64 `yaml:"output_price_per_1m"`
+}
+
+// ProviderDefault holds default pricing for a provider
+type ProviderDefault struct {
+	InputPricePerM  float64
+	OutputPricePerM float64
 }
 
 // Table holds an in-memory pricing table
 type Table struct {
-	models map[string]*ModelPricing
-	mu     sync.RWMutex
+	models           map[string]*ModelPricing // key: "provider:model"
+	providerDefaults map[string]*ProviderDefault
+	globalDefault    *ProviderDefault
+	mu               sync.RWMutex
+	logger           *zap.Logger
+	metrics          *observability.Metrics
 }
 
 // NewTable creates a new pricing table
 func NewTable() *Table {
+	// Create a no-op logger for now (will be set by caller if needed)
+	logger, _ := zap.NewProduction()
+
 	return &Table{
-		models: make(map[string]*ModelPricing),
+		models:          make(map[string]*ModelPricing),
+		providerDefaults: make(map[string]*ProviderDefault),
+		logger:          logger,
 	}
+}
+
+// SetLogger sets the logger for the pricing table
+func (t *Table) SetLogger(logger *zap.Logger) {
+	t.logger = logger
+}
+
+// SetMetrics sets the metrics collector for the pricing table
+func (t *Table) SetMetrics(metrics *observability.Metrics) {
+	t.metrics = metrics
 }
 
 // AddModel adds a model to the pricing table
@@ -32,35 +61,146 @@ func (t *Table) AddModel(model *ModelPricing) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	// Index by both exact name and normalized name
-	t.models[model.Name] = model
+	// Index by provider:model
+	key := fmt.Sprintf("%s:%s", model.Provider, model.Name)
+	t.models[key] = model
+
+	// Also index by provider:normalized_name
 	if model.NormalizedName != model.Name {
-		t.models[model.NormalizedName] = model
+		normalizedKey := fmt.Sprintf("%s:%s", model.Provider, model.NormalizedName)
+		t.models[normalizedKey] = model
+	}
+}
+
+// AddProviderDefault adds a default pricing for a provider
+func (t *Table) AddProviderDefault(provider string, inputPricePerM, outputPricePerM float64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.providerDefaults[provider] = &ProviderDefault{
+		InputPricePerM:  inputPricePerM,
+		OutputPricePerM: outputPricePerM,
+	}
+}
+
+// SetGlobalDefault sets the global fallback pricing
+func (t *Table) SetGlobalDefault(inputPricePerM, outputPricePerM float64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.globalDefault = &ProviderDefault{
+		InputPricePerM:  inputPricePerM,
+		OutputPricePerM: outputPricePerM,
 	}
 }
 
 // GetPricing retrieves pricing for a model
+// This is kept for backward compatibility
 func (t *Table) GetPricing(modelName string) (*ModelPricing, error) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
-	pricing, ok := t.models[modelName]
-	if !ok {
-		return nil, fmt.Errorf("pricing not found for model: %s", modelName)
+	// Try to find with "openai:" prefix for backward compatibility
+	key := fmt.Sprintf("openai:%s", modelName)
+	if pricing, ok := t.models[key]; ok {
+		return pricing, nil
 	}
 
-	return pricing, nil
+	return nil, fmt.Errorf("pricing not found for model: %s", modelName)
 }
 
 // CalculateCost calculates the cost in USD for a given token usage
-func (t *Table) CalculateCost(modelName string, inputTokens, outputTokens int) (float64, error) {
-	pricing, err := t.GetPricing(modelName)
-	if err != nil {
-		return 0, err
+// Now requires provider parameter for correct default fallback
+func (t *Table) CalculateCost(provider, modelName string, inputTokens, outputTokens int) float64 {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	// Step 1: Try exact match
+	key := fmt.Sprintf("%s:%s", provider, modelName)
+	if pricing, ok := t.models[key]; ok {
+		return calculateCost(pricing.InputPricePerM, pricing.OutputPricePerM, inputTokens, outputTokens)
 	}
 
-	inputCost := (float64(inputTokens) / 1_000_000.0) * pricing.InputPricePerM
-	outputCost := (float64(outputTokens) / 1_000_000.0) * pricing.OutputPricePerM
+	// Step 2: Try normalized match
+	normalized := normalizeModelName(provider, modelName)
+	if normalized != modelName {
+		normalizedKey := fmt.Sprintf("%s:%s", provider, normalized)
+		if pricing, ok := t.models[normalizedKey]; ok {
+			return calculateCost(pricing.InputPricePerM, pricing.OutputPricePerM, inputTokens, outputTokens)
+		}
+	}
 
-	return inputCost + outputCost, nil
+	// Step 3: Fall back to provider default
+	if providerDefault, ok := t.providerDefaults[provider]; ok {
+		if t.logger != nil {
+			t.logger.Warn("using provider default pricing",
+				zap.String("provider", provider),
+				zap.String("model", modelName),
+			)
+		}
+		// Gap 9: Emit pricing warning metric
+		if t.metrics != nil {
+			t.metrics.PricingWarningsTotal.WithLabelValues(provider, modelName, "provider_default").Inc()
+		}
+		return calculateCost(providerDefault.InputPricePerM, providerDefault.OutputPricePerM, inputTokens, outputTokens)
+	}
+
+	// Step 4: Fall back to global default
+	if t.globalDefault != nil {
+		if t.logger != nil {
+			t.logger.Warn("using global default pricing",
+				zap.String("provider", provider),
+				zap.String("model", modelName),
+			)
+		}
+		// Gap 9: Emit pricing warning metric
+		if t.metrics != nil {
+			t.metrics.PricingWarningsTotal.WithLabelValues(provider, modelName, "global_default").Inc()
+		}
+		return calculateCost(t.globalDefault.InputPricePerM, t.globalDefault.OutputPricePerM, inputTokens, outputTokens)
+	}
+
+	// No pricing found at all - return 0 and log error
+	if t.logger != nil {
+		t.logger.Error("no pricing found for model",
+			zap.String("provider", provider),
+			zap.String("model", modelName),
+		)
+	}
+	return 0
+}
+
+// calculateCost is a helper to calculate cost from pricing and tokens
+func calculateCost(inputPricePerM, outputPricePerM float64, inputTokens, outputTokens int) float64 {
+	inputCost := (float64(inputTokens) / 1_000_000.0) * inputPricePerM
+	outputCost := (float64(outputTokens) / 1_000_000.0) * outputPricePerM
+	return inputCost + outputCost
+}
+
+// normalizeModelName applies provider-specific normalization
+func normalizeModelName(provider, model string) string {
+	switch provider {
+	case "anthropic":
+		// Strip -YYYYMMDD suffix
+		re := regexp.MustCompile(`-\d{8}$`)
+		return re.ReplaceAllString(model, "")
+
+	case "openai":
+		// Known OpenAI normalizations
+		normalizations := map[string]string{
+			"gpt-4o-2024-11-20":      "gpt-4o",
+			"gpt-4o-mini-2024-07-18": "gpt-4o-mini",
+			"gpt-4-turbo-2024-04-09": "gpt-4-turbo",
+			"gpt-4-turbo-preview":    "gpt-4-turbo",
+			"gpt-4-0613":             "gpt-4",
+			"gpt-3.5-turbo-0125":     "gpt-3.5-turbo",
+			"gpt-3.5-turbo-1106":     "gpt-3.5-turbo",
+			"o1-preview":             "o1",
+		}
+		if normalized, ok := normalizations[model]; ok {
+			return normalized
+		}
+	}
+
+	return model
 }

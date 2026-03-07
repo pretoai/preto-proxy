@@ -57,7 +57,7 @@ func run() error {
 	ctx := context.Background()
 
 	// Initialize metrics (available for middleware integration)
-	_ = observability.NewMetrics()
+	metrics := observability.NewMetrics()
 	logger.Info("metrics initialized")
 
 	// Initialize database clients
@@ -108,6 +108,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("failed to load pricing: %w", err)
 	}
+	pricingTable.SetMetrics(metrics)
 	logger.Info("pricing table loaded")
 
 	// Initialize async logging pipeline
@@ -121,14 +122,38 @@ func run() error {
 	loggingPipeline.Start()
 	logger.Info("logging pipeline started")
 
-	// Initialize OpenAI provider
-	openaiProvider, err := proxy.NewOpenAIProvider(cfg.Proxy.OpenAI.BaseURL)
+	// Initialize provider registry
+	registry := proxy.NewRegistry()
+
+	// Register OpenAI provider
+	openaiProvider, err := proxy.NewOpenAIProvider(cfg.Proxy.OpenAI.BaseURL, cfg.Proxy.OpenAI)
 	if err != nil {
 		return fmt.Errorf("failed to create openai provider: %w", err)
 	}
+	registry.Register(openaiProvider)
+	logger.Info("registered provider", zap.String("provider", "openai"))
 
-	// Initialize proxy handler
-	proxyHandler := proxy.NewHandler(openaiProvider, cfg.Proxy.OpenAI, loggingPipeline, planLimitsChecker, logger)
+	// Register Anthropic provider
+	anthropicProvider, err := proxy.NewAnthropicProvider(cfg.Proxy.Anthropic.BaseURL, cfg.Proxy.Anthropic)
+	if err != nil {
+		return fmt.Errorf("failed to create anthropic provider: %w", err)
+	}
+	registry.Register(anthropicProvider)
+	logger.Info("registered provider",
+		zap.String("provider", "anthropic"),
+		zap.String("api_version", cfg.Proxy.Anthropic.DefaultAPIVersion),
+	)
+
+	// Register NVIDIA NIM provider (OpenAI-compatible)
+	nvidiaProvider, err := proxy.NewNvidiaProvider(cfg.Proxy.Nvidia.BaseURL, cfg.Proxy.Nvidia)
+	if err != nil {
+		return fmt.Errorf("failed to create nvidia provider: %w", err)
+	}
+	registry.Register(nvidiaProvider)
+	logger.Info("registered provider", zap.String("provider", "nvidia"))
+
+	// Initialize proxy handler with registry
+	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, logger)
 
 	// Create router with all dependencies
 	router := server.NewRouter(&server.RouterDeps{

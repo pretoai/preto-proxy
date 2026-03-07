@@ -1,36 +1,117 @@
 package proxy
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/preto-ai/preto-proxy/internal/models"
 )
 
-// SanitizeRequestHeaders prepares headers for forwarding to upstream
-// - Strips X-Preto-* headers (internal use only)
-// - Preserves Authorization header (customer's OpenAI key)
-// - Preserves all other headers
-func SanitizeRequestHeaders(r *http.Request) http.Header {
-	headers := make(http.Header)
+// HeaderSanitizer handles provider-aware header sanitization
+type HeaderSanitizer struct {
+	provider Provider
+}
 
-	for key, values := range r.Header {
-		// Strip internal Preto headers
-		if strings.HasPrefix(strings.ToLower(key), "x-preto-") {
-			continue
+// NewHeaderSanitizer creates a sanitizer for a specific provider
+func NewHeaderSanitizer(provider Provider) *HeaderSanitizer {
+	return &HeaderSanitizer{provider: provider}
+}
+
+// SanitizeAndInject performs the complete header flow:
+// 1. Strip internal Preto headers
+// 2. Detect pass-through vs stored-key mode
+// 3. Strip irrelevant auth headers
+// 4. Inject stored key if needed
+// 5. Inject required provider headers
+func (s *HeaderSanitizer) SanitizeAndInject(
+	req *http.Request,
+	workspaceCtx *models.WorkspaceContext,
+) (authMode string, err error) {
+	// Step 1: Strip internal Preto headers
+	s.stripInternalHeaders(req)
+
+	// Step 2: Check for customer-provided auth header (pass-through mode)
+	customerAuthHeader := s.provider.CustomerAuthHeaderName()
+	customerProvidedKey := req.Header.Get(customerAuthHeader)
+
+	if customerProvidedKey != "" {
+		// Pass-through mode: customer provided their own key
+		authMode = "pass-through"
+
+		// Step 3: Strip any OTHER auth headers that aren't for this provider
+		s.stripIrrelevantAuthHeaders(req, customerAuthHeader)
+
+		// Keep the customer's key as-is (already in the right header)
+	} else {
+		// Stored-key mode: use workspace's stored provider key
+		authMode = "stored-key"
+
+		if !workspaceCtx.HasProviderKey {
+			return "", fmt.Errorf("no provider key available for %s", s.provider.Name())
 		}
 
-		// Copy all other headers
-		for _, value := range values {
-			headers.Add(key, value)
-		}
+		// Step 3: Strip ALL auth headers (we're injecting our own)
+		s.stripAllAuthHeaders(req)
+
+		// Step 4: Inject stored key in provider-specific format
+		authHeaderName := s.provider.AuthHeaderName()
+		authHeaderValue := s.provider.FormatAuthHeader(workspaceCtx.ProviderKey)
+		req.Header.Set(authHeaderName, authHeaderValue)
 	}
 
-	return headers
+	// Step 5: Inject provider-required headers (e.g., anthropic-version)
+	s.provider.InjectRequiredHeaders(req)
+
+	return authMode, nil
+}
+
+// stripInternalHeaders removes all X-Preto-* headers
+func (s *HeaderSanitizer) stripInternalHeaders(req *http.Request) {
+	for key := range req.Header {
+		if strings.HasPrefix(strings.ToLower(key), "x-preto-") {
+			req.Header.Del(key)
+		}
+	}
+}
+
+// stripIrrelevantAuthHeaders removes auth headers that don't belong to this provider
+func (s *HeaderSanitizer) stripIrrelevantAuthHeaders(req *http.Request, keepHeader string) {
+	// Common auth headers across all providers
+	authHeaders := []string{
+		"authorization",
+		"x-api-key",
+		"api-key",
+		"x-auth-token",
+	}
+
+	keepHeaderLower := strings.ToLower(keepHeader)
+
+	for _, header := range authHeaders {
+		if header != keepHeaderLower {
+			req.Header.Del(header)
+		}
+	}
+}
+
+// stripAllAuthHeaders removes all auth headers
+func (s *HeaderSanitizer) stripAllAuthHeaders(req *http.Request) {
+	authHeaders := []string{
+		"authorization",
+		"x-api-key",
+		"api-key",
+		"x-auth-token",
+	}
+
+	for _, header := range authHeaders {
+		req.Header.Del(header)
+	}
 }
 
 // AddProxyHeaders adds Preto-specific headers to the response
 func AddProxyHeaders(w http.ResponseWriter, requestID string) {
 	w.Header().Set("X-Preto-Request-Id", requestID)
-	w.Header().Set("X-Preto-Version", "1.0")
+	w.Header().Set("X-Preto-Version", "1.1")
 }
 
 // CopyHeaders copies headers from source to destination
