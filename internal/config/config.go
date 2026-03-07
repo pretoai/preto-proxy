@@ -2,6 +2,9 @@ package config
 
 import (
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/viper"
@@ -29,6 +32,7 @@ type ServerConfig struct {
 }
 
 type PostgresConfig struct {
+	URL         string        `mapstructure:"url"`
 	Host        string        `mapstructure:"host"`
 	Port        int           `mapstructure:"port"`
 	User        string        `mapstructure:"user"`
@@ -158,6 +162,13 @@ func Load(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 
+	// Parse DATABASE_URL if individual host not set
+	if config.Postgres.URL != "" && config.Postgres.Host == "localhost" {
+		if err := parsePostgresURL(config.Postgres.URL, &config.Postgres); err != nil {
+			return nil, fmt.Errorf("failed to parse DATABASE_URL: %w", err)
+		}
+	}
+
 	// Validate config
 	if err := validate(&config); err != nil {
 		return nil, fmt.Errorf("config validation failed: %w", err)
@@ -244,8 +255,41 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("circuit_breaker.max_requests", "CIRCUIT_BREAKER_MAX_REQUESTS")
 	v.BindEnv("circuit_breaker.interval", "CIRCUIT_BREAKER_INTERVAL")
 
+	// Database URL (full connection string, e.g. from Python API's DATABASE_URL)
+	v.BindEnv("postgres.url", "DATABASE_URL")
+
 	// Encryption
 	v.BindEnv("encryption.key", "AES_ENCRYPTION_KEY")
+}
+
+// parsePostgresURL parses a full DATABASE_URL (including Python's postgresql+asyncpg:// format)
+// into individual PostgresConfig fields.
+func parsePostgresURL(dbURL string, cfg *PostgresConfig) error {
+	// Normalise driver prefixes to standard postgres://
+	dbURL = strings.NewReplacer(
+		"postgresql+asyncpg://", "postgres://",
+		"postgresql://", "postgres://",
+	).Replace(dbURL)
+
+	u, err := url.Parse(dbURL)
+	if err != nil {
+		return fmt.Errorf("invalid DATABASE_URL: %w", err)
+	}
+
+	cfg.Host = u.Hostname()
+	if port := u.Port(); port != "" {
+		p, err := strconv.Atoi(port)
+		if err != nil {
+			return fmt.Errorf("invalid port in DATABASE_URL: %w", err)
+		}
+		cfg.Port = p
+	}
+	if u.User != nil {
+		cfg.User = u.User.Username()
+		cfg.Password, _ = u.User.Password()
+	}
+	cfg.Database = strings.TrimPrefix(u.Path, "/")
+	return nil
 }
 
 func validate(cfg *Config) error {
