@@ -82,6 +82,7 @@ func CreateLogEntry(metadata *RequestMetadata) *models.RequestLog {
 		Endpoint:          metadata.Endpoint,
 		Feature:           metadata.Feature,
 		EndUserID:         metadata.EndUserID,
+		Environment:       metadata.Environment,
 		Method:            metadata.Method,
 		HTTPStatus:        metadata.HTTPStatus,
 		ModelRequested:    metadata.ModelRequested,

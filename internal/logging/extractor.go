@@ -40,6 +40,7 @@ type RequestMetadata struct {
 	Endpoint          string
 	Feature           string // X-Preto-Feature tag (e.g. "customer-chat")
 	EndUserID         string // X-Preto-User-Id value
+	Environment       string // X-Preto-Environment value (e.g. "production")
 	Method            string
 	HTTPStatus        int
 	ModelRequested    string
@@ -81,6 +82,7 @@ func ExtractMetadata(
 		Endpoint:          req.URL.Path,
 		Feature:           req.Header.Get("X-Preto-Feature"),
 		EndUserID:         req.Header.Get("X-Preto-User-Id"),
+		Environment:       req.Header.Get("X-Preto-Environment"),
 		Method:            req.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         req.UserAgent(),

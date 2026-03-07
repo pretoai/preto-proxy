@@ -232,6 +232,7 @@ func createStreamingMetadata(
 		Endpoint:          r.URL.Path,
 		Feature:           r.Header.Get("X-Preto-Feature"),
 		EndUserID:         r.Header.Get("X-Preto-User-Id"),
+		Environment:       r.Header.Get("X-Preto-Environment"),
 		Method:            r.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         r.UserAgent(),

@@ -284,6 +284,7 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			model,
 			feature,
 			end_user_id,
+			environment,
 			prompt_tokens,
 			completion_tokens,
 			total_tokens,
@@ -334,8 +335,9 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			entry.RequestTimestamp,
 			entry.Provider,
 			entry.ModelUsed,
-			entry.Feature,   // feature tag from X-Preto-Feature header
-			entry.EndUserID, // end user from X-Preto-User-Id header
+			entry.Feature,      // feature tag from X-Preto-Feature header
+			entry.EndUserID,    // end user from X-Preto-User-Id header
+			entry.Environment,  // environment from X-Preto-Environment header
 			uint32(entry.PromptTokens),
 			uint32(entry.CompletionTokens),
 			uint32(entry.TotalTokens),
