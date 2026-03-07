@@ -57,6 +57,7 @@ type ClickHouseConfig struct {
 }
 
 type RedisConfig struct {
+	URL          string        `mapstructure:"url"`
 	Host         string        `mapstructure:"host"`
 	Port         int           `mapstructure:"port"`
 	Password     string        `mapstructure:"password"`
@@ -169,6 +170,13 @@ func Load(configPath string) (*Config, error) {
 		}
 	}
 
+	// Parse REDIS_URL if individual host not set
+	if config.Redis.URL != "" && config.Redis.Host == "localhost" {
+		if err := parseRedisURL(config.Redis.URL, &config.Redis); err != nil {
+			return nil, fmt.Errorf("failed to parse REDIS_URL: %w", err)
+		}
+	}
+
 	// Validate config
 	if err := validate(&config); err != nil {
 		return nil, fmt.Errorf("config validation failed: %w", err)
@@ -255,8 +263,9 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("circuit_breaker.max_requests", "CIRCUIT_BREAKER_MAX_REQUESTS")
 	v.BindEnv("circuit_breaker.interval", "CIRCUIT_BREAKER_INTERVAL")
 
-	// Database URL (full connection string, e.g. from Python API's DATABASE_URL)
+	// Full connection URLs (shared with Python API)
 	v.BindEnv("postgres.url", "DATABASE_URL")
+	v.BindEnv("redis.url", "REDIS_URL")
 
 	// Encryption
 	v.BindEnv("encryption.key", "AES_ENCRYPTION_KEY")
@@ -289,6 +298,33 @@ func parsePostgresURL(dbURL string, cfg *PostgresConfig) error {
 		cfg.Password, _ = u.User.Password()
 	}
 	cfg.Database = strings.TrimPrefix(u.Path, "/")
+	return nil
+}
+
+// parseRedisURL parses a REDIS_URL (e.g. redis://:password@host:6379/0) into RedisConfig fields.
+func parseRedisURL(redisURL string, cfg *RedisConfig) error {
+	u, err := url.Parse(redisURL)
+	if err != nil {
+		return fmt.Errorf("invalid REDIS_URL: %w", err)
+	}
+
+	cfg.Host = u.Hostname()
+	if port := u.Port(); port != "" {
+		p, err := strconv.Atoi(port)
+		if err != nil {
+			return fmt.Errorf("invalid port in REDIS_URL: %w", err)
+		}
+		cfg.Port = p
+	}
+	if u.User != nil {
+		cfg.Password, _ = u.User.Password()
+	}
+	if db := strings.TrimPrefix(u.Path, "/"); db != "" {
+		d, err := strconv.Atoi(db)
+		if err == nil {
+			cfg.DB = d
+		}
+	}
 	return nil
 }
 
