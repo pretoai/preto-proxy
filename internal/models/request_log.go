@@ -17,6 +17,8 @@ type RequestLog struct {
 	// Request metadata
 	Provider     string
 	Endpoint     string
+	Feature      string // X-Preto-Feature tag (e.g. "customer-chat")
+	EndUserID    string // X-Preto-User-Id value
 	Method       string
 	HTTPStatus   int
 

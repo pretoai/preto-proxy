@@ -283,6 +283,7 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			provider,
 			model,
 			feature,
+			end_user_id,
 			prompt_tokens,
 			completion_tokens,
 			total_tokens,
@@ -333,7 +334,8 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			entry.RequestTimestamp,
 			entry.Provider,
 			entry.ModelUsed,
-			entry.Endpoint, // feature = endpoint path
+			entry.Feature,   // feature tag from X-Preto-Feature header
+			entry.EndUserID, // end user from X-Preto-User-Id header
 			uint32(entry.PromptTokens),
 			uint32(entry.CompletionTokens),
 			uint32(entry.TotalTokens),
@@ -356,6 +358,58 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 	// Send batch
 	if err := stmt.Send(); err != nil {
 		return fmt.Errorf("failed to send batch: %w", err)
+	}
+
+	// Write prompt/completion text to llm_prompts for entries where logging is enabled
+	if err := p.writePrompts(ctx, batch); err != nil {
+		p.logger.Warn("failed to write prompts batch", zap.Error(err))
+		// Non-fatal: llm_requests already written successfully
+	}
+
+	return nil
+}
+
+// writePrompts inserts prompt and completion text into llm_prompts for entries
+// that have non-empty PromptText (controlled by workspace PromptLoggingEnabled).
+func (p *Pipeline) writePrompts(ctx context.Context, batch []*models.RequestLog) error {
+	// Filter to entries that have prompt text
+	var prompted []*models.RequestLog
+	for _, entry := range batch {
+		if entry.PromptText != "" {
+			prompted = append(prompted, entry)
+		}
+	}
+	if len(prompted) == 0 {
+		return nil
+	}
+
+	stmt, err := p.chClient.Conn().PrepareBatch(ctx, `
+		INSERT INTO llm_prompts (
+			request_id,
+			workspace_id,
+			timestamp,
+			prompt,
+			completion
+		)
+	`)
+	if err != nil {
+		return fmt.Errorf("failed to prepare prompts batch: %w", err)
+	}
+
+	for _, entry := range prompted {
+		if err := stmt.Append(
+			entry.RequestID.String(),
+			uint32(entry.WorkspaceID),
+			entry.RequestTimestamp,
+			entry.PromptText,
+			entry.CompletionText,
+		); err != nil {
+			return fmt.Errorf("failed to append prompt entry: %w", err)
+		}
+	}
+
+	if err := stmt.Send(); err != nil {
+		return fmt.Errorf("failed to send prompts batch: %w", err)
 	}
 
 	return nil

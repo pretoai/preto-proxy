@@ -38,6 +38,8 @@ type RequestMetadata struct {
 	ResponseTimestamp time.Time
 	Provider          string
 	Endpoint          string
+	Feature           string // X-Preto-Feature tag (e.g. "customer-chat")
+	EndUserID         string // X-Preto-User-Id value
 	Method            string
 	HTTPStatus        int
 	ModelRequested    string
@@ -77,6 +79,8 @@ func ExtractMetadata(
 		ResponseTimestamp: time.Now(),
 		Provider:          provider.Name(),
 		Endpoint:          req.URL.Path,
+		Feature:           req.Header.Get("X-Preto-Feature"),
+		EndUserID:         req.Header.Get("X-Preto-User-Id"),
 		Method:            req.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         req.UserAgent(),

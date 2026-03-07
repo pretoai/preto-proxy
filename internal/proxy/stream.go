@@ -230,6 +230,8 @@ func createStreamingMetadata(
 		ResponseTimestamp: time.Now(),
 		Provider:          provider.Name(),
 		Endpoint:          r.URL.Path,
+		Feature:           r.Header.Get("X-Preto-Feature"),
+		EndUserID:         r.Header.Get("X-Preto-User-Id"),
 		Method:            r.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         r.UserAgent(),
