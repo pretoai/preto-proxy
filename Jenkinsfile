@@ -5,7 +5,7 @@ pipeline {
     AWS_REGION   = 'us-east-1'
     ECR_REGISTRY = '943418192494.dkr.ecr.us-east-1.amazonaws.com'
     ECR_REPO     = 'preto-proxy'
-    ECS_CLUSTER  = 'preto-production'
+    ECS_CLUSTER  = 'preto-prod-cluster'
     IMAGE_TAG    = "${BUILD_NUMBER}"
   }
 
