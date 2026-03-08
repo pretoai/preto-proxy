@@ -28,4 +28,18 @@ type WorkspaceContext struct {
 	HasProviderKey       bool
 	ProviderKey          string            // Decrypted provider key (if using stored keys) — legacy, kept for backwards compat
 	ProviderKeys         map[string]string // provider name → decrypted key (all active stored keys)
+
+	// Budget enforcement fields — populated by auth middleware from workspace settings.
+	// BudgetEnforcementMode is one of "none", "soft", or "hard".
+	// MonthlyCostLimitUSD is the monthly spending cap in USD (0 = no cap).
+	BudgetEnforcementMode string
+	MonthlyCostLimitUSD   float64
+
+	// Routing fields — populated by auth middleware from routing_config table.
+	// Default to false/zero; auth middleware will populate when routing is configured.
+	RoutingEnabled             bool
+	RoutingDryRun              bool
+	RoutingDryRunOverride      bool
+	RoutingEnabledAt           time.Time
+	RoutingConfidenceThreshold float64
 }
