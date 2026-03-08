@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -25,6 +26,7 @@ func (h *Handler) HandleStreaming(
 	reqBody []byte,
 	startTime time.Time,
 	shouldLog bool,
+	estimatedCostUSD float64,
 ) {
 	requestUUID, _ := uuid.Parse(requestID)
 
@@ -107,6 +109,15 @@ func (h *Handler) HandleStreaming(
 	resp, err := doWithRetry(provider.HTTPClient(), upstreamReq, modifiedBody, h.logger)
 	if err != nil {
 		h.logger.Error("streaming request failed", zap.Error(err))
+		// Release budget reservation on upstream failure
+		if estimatedCostUSD > 0 && h.planLimits != nil {
+			wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
+			go func() {
+				if releaseErr := h.planLimits.ReleaseBudget(context.Background(), wsID, estimatedCostUSD); releaseErr != nil {
+					h.logger.Warn("failed to release streaming budget reservation", zap.Error(releaseErr))
+				}
+			}()
+		}
 		httputil.ErrorResponse(w, models.ErrServiceUnavailable)
 		return
 	}
@@ -166,6 +177,23 @@ func (h *Handler) HandleStreaming(
 	if err := scanner.Err(); err != nil {
 		h.logger.Error("error reading stream", zap.Error(err))
 		return
+	}
+
+	// Async budget settlement: adjust estimated → actual cost after stream completes
+	if estimatedCostUSD > 0 && h.planLimits != nil && h.pricingTable != nil {
+		wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
+		modelForCost := acc.Model
+		if modelForCost == "" {
+			modelForCost = provider.ExtractRequestModel(reqBody)
+		}
+		actualCostUSD := h.pricingTable.CalculateCost(provider.Name(), modelForCost, int(acc.InputTokens), int(acc.OutputTokens))
+		go func() {
+			settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if settleErr := h.planLimits.SettleBudget(settleCtx, wsID, estimatedCostUSD, actualCostUSD); settleErr != nil {
+				h.logger.Warn("failed to settle streaming budget", zap.Error(settleErr))
+			}
+		}()
 	}
 
 	duration := time.Since(startTime)

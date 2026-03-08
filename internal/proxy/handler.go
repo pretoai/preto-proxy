@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +16,8 @@ import (
 	"github.com/preto-ai/preto-proxy/internal/models"
 	"github.com/preto-ai/preto-proxy/internal/observability"
 	"github.com/preto-ai/preto-proxy/internal/planlimits"
+	"github.com/preto-ai/preto-proxy/internal/pricing"
+	"github.com/preto-ai/preto-proxy/internal/routing"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
 )
@@ -27,6 +31,8 @@ type Handler struct {
 	planLimits       *planlimits.Checker
 	metrics          *observability.Metrics
 	mismatchDetector *ProviderMismatchDetector
+	pricingTable     *pricing.Table
+	routingEngine    *routing.Engine
 }
 
 // NewHandler creates a new proxy handler
@@ -35,6 +41,8 @@ func NewHandler(
 	pipeline *logging.Pipeline,
 	planLimits *planlimits.Checker,
 	metrics *observability.Metrics,
+	pricingTable *pricing.Table,
+	routingEngine *routing.Engine,
 	logger *zap.Logger,
 ) *Handler {
 	return &Handler{
@@ -45,6 +53,8 @@ func NewHandler(
 		planLimits:       planLimits,
 		metrics:          metrics,
 		mismatchDetector: NewProviderMismatchDetector(logger),
+		pricingTable:     pricingTable,
+		routingEngine:    routingEngine,
 	}
 }
 
@@ -104,10 +114,62 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Auto-routing: reroute to a cheaper model if workspace routing config allows.
+	// Routing is applied before budget estimation so cost uses the routed model's pricing.
+	if h.routingEngine != nil && workspaceCtx.RoutingEnabled {
+		cfg := &routing.RoutingConfig{
+			Enabled:             true,
+			DryRun:              workspaceCtx.RoutingDryRun,
+			DryRunOverride:      workspaceCtx.RoutingDryRunOverride,
+			EnabledAt:           workspaceCtx.RoutingEnabledAt,
+			ConfidenceThreshold: workspaceCtx.RoutingConfidenceThreshold,
+		}
+		decision := h.routingEngine.Route(r.Context(), fmt.Sprintf("%d", workspaceCtx.WorkspaceID), cfg, modelName, reqBody)
+		if decision.Applied {
+			if routed, err := routing.InjectRoutedModel(reqBody, decision.TargetModel); err == nil {
+				reqBody = routed
+				modelName = decision.TargetModel
+			}
+		}
+		h.logger.Debug("routing decision",
+			zap.String("request_id", requestID),
+			zap.String("action", decision.Action),
+			zap.String("target_model", decision.TargetModel),
+			zap.Float64("confidence", decision.Confidence),
+		)
+	}
+
+	// Budget enforcement: Reserve-then-Settle pattern
+	var estimatedCostUSD float64
+	budgetMode := planlimits.BudgetMode(workspaceCtx.BudgetEnforcementMode)
+	if budgetMode != planlimits.BudgetModeNone && workspaceCtx.MonthlyCostLimitUSD > 0 && h.pricingTable != nil {
+		estimatedCostUSD = pricing.EstimateCost(provider.Name(), modelName, reqBody, h.pricingTable)
+		budgetResult, err := h.planLimits.ReserveBudget(
+			r.Context(),
+			fmt.Sprintf("%d", workspaceCtx.WorkspaceID),
+			budgetMode,
+			workspaceCtx.MonthlyCostLimitUSD,
+			estimatedCostUSD,
+		)
+		if err != nil {
+			h.logger.Error("budget reservation failed", zap.Error(err))
+			// fail open - continue
+		} else if budgetResult.Exceeded && budgetMode == planlimits.BudgetModeHard {
+			w.Header().Set("X-Preto-Budget-Status", "exceeded")
+			http.Error(w, `{"error":{"code":"budget_exceeded","message":"Monthly cost limit reached"}}`, http.StatusTooManyRequests)
+			return
+		} else if budgetResult.Exceeded {
+			w.Header().Set("X-Preto-Budget-Status", "soft_cap_exceeded")
+			shouldLog = false
+		} else {
+			w.Header().Set("X-Preto-Budget-Status", "ok")
+		}
+	}
+
 	// Check if this is a streaming request (body already read above)
 	if provider.ShouldStream(reqBody) {
-		// Route to streaming handler
-		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog)
+		// Route to streaming handler (pass estimatedCostUSD for budget settlement)
+		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog, estimatedCostUSD)
 		return
 	}
 
@@ -172,6 +234,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			zap.String("provider", provider.Name()),
 			zap.String("target_url", targetURL.String()),
 		)
+		// Release budget reservation on upstream failure
+		if estimatedCostUSD > 0 {
+			wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
+			go func() {
+				if releaseErr := h.planLimits.ReleaseBudget(r.Context(), wsID, estimatedCostUSD); releaseErr != nil {
+					h.logger.Warn("failed to release budget reservation", zap.Error(releaseErr))
+				}
+			}()
+		}
 		httputil.ErrorResponse(w, models.ErrServiceUnavailable)
 		return
 	}
@@ -209,6 +280,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		zap.Int("bytes", written),
 		zap.Duration("duration", duration),
 	)
+
+	// Settle budget: adjust estimated → actual cost async
+	if estimatedCostUSD > 0 {
+		wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
+		actualCost := h.pricingTable.CalculateCost(
+			provider.Name(),
+			modelName,
+			int(provider.ExtractUsage(resp.StatusCode, respBody).InputTokens),
+			int(provider.ExtractUsage(resp.StatusCode, respBody).OutputTokens),
+		)
+		go func() {
+			settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if settleErr := h.planLimits.SettleBudget(settleCtx, wsID, estimatedCostUSD, actualCost); settleErr != nil {
+				h.logger.Warn("failed to settle budget", zap.Error(settleErr))
+			}
+		}()
+	}
 
 	// Send to async logging pipeline (if within plan limits)
 	if shouldLog && h.pipeline != nil {

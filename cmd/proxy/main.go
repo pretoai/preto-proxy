@@ -17,6 +17,7 @@ import (
 	"github.com/preto-ai/preto-proxy/internal/planlimits"
 	"github.com/preto-ai/preto-proxy/internal/pricing"
 	"github.com/preto-ai/preto-proxy/internal/proxy"
+	"github.com/preto-ai/preto-proxy/internal/routing"
 	"github.com/preto-ai/preto-proxy/internal/server"
 	"github.com/preto-ai/preto-proxy/pkg/clickhouse"
 	"github.com/preto-ai/preto-proxy/pkg/postgres"
@@ -153,8 +154,13 @@ func run() error {
 	registry.Register(nvidiaProvider)
 	logger.Info("registered provider", zap.String("provider", "nvidia"))
 
+	// Initialize routing engine
+	customRuleLoader := routing.NewCustomRuleLoader(redisClient, logger)
+	routingEngine := routing.NewEngine(customRuleLoader, logger)
+	logger.Info("routing engine initialized")
+
 	// Initialize proxy handler with registry
-	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, logger)
+	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, pricingTable, routingEngine, logger)
 
 	// Create router with all dependencies
 	router := server.NewRouter(&server.RouterDeps{
