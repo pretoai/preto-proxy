@@ -1,275 +1,371 @@
-# LLM Pricing (USD per 1M tokens)
-# Last updated: March 2026
-# Sources: openai.com/pricing, anthropic.com/pricing, build.nvidia.com/pricing
+# Preto.ai — Model Pricing Table
+# Last Updated: March 15, 2026
+# Sources: OpenAI pricing page, Anthropic pricing page, NVIDIA build.nvidia.com
+# Sync strategy: LiteLLM model_prices_and_context_window.json (MIT) as baseline,
+#                manual overrides for accuracy, reviewed monthly.
+#
+# All prices are per 1K tokens (to match existing proxy cost calculation formula).
+# To convert from "per 1M tokens" (how providers publish): divide by 1000.
+#
+# Pricing tiers:
+#   - Standard: default API pricing
+#   - Cached input: when prompt caching is used (provider-specific)
+#   - Batch: 50% discount on async batch API (both providers)
+#
+# Note: This file replaces the Phase 1 pricing table in preto-proxy-requirements.md
+# Section 3.6 (FR-3.6.4) which only had GPT-4 era models.
 
-models:
-  # GPT-4o models
-  - name: gpt-4o
-    normalized_name: gpt-4o
-    provider: openai
-    input_price_per_1m: 2.50
-    output_price_per_1m: 10.00
+providers:
+  openai:
+    models:
+      # ── Flagship Models ──
+      gpt-5:
+        input_per_1k: 0.00125        # $1.25/1M
+        output_per_1k: 0.01          # $10.00/1M
+        cached_input_per_1k: 0.000125  # 10% of input (estimated)
+        context_window: 400000
+        max_output: 64000
+        tier: flagship
+        notes: "Best overall quality, multimodal. Replaces GPT-4 as default."
 
-  - name: gpt-4o-2024-11-20
-    normalized_name: gpt-4o
-    provider: openai
-    input_price_per_1m: 2.50
-    output_price_per_1m: 10.00
+      o3:
+        input_per_1k: 0.002          # $2.00/1M
+        output_per_1k: 0.008         # $8.00/1M
+        context_window: 200000
+        max_output: 100000
+        tier: flagship
+        notes: "Reasoning specialist. Math, logic, complex analysis."
 
-  - name: gpt-4o-mini
-    normalized_name: gpt-4o-mini
-    provider: openai
-    input_price_per_1m: 0.15
-    output_price_per_1m: 0.60
+      # ── Mid-Tier Models ──
+      gpt-4.1:
+        input_per_1k: 0.002          # $2.00/1M
+        output_per_1k: 0.008         # $8.00/1M
+        cached_input_per_1k: 0.0005  # $0.50/1M
+        context_window: 1000000
+        max_output: 64000
+        tier: mid
+        notes: "1M context. Long documents, codebases."
 
-  - name: gpt-4o-mini-2024-07-18
-    normalized_name: gpt-4o-mini
-    provider: openai
-    input_price_per_1m: 0.15
-    output_price_per_1m: 0.60
+      gpt-4o:
+        input_per_1k: 0.0025         # $2.50/1M
+        output_per_1k: 0.01          # $10.00/1M
+        cached_input_per_1k: 0.00125 # $1.25/1M
+        context_window: 128000
+        max_output: 16000
+        tier: mid
+        notes: "Previous-gen flagship. Still widely used."
 
-  # GPT-4 Turbo models
-  - name: gpt-4-turbo
-    normalized_name: gpt-4-turbo
-    provider: openai
-    input_price_per_1m: 10.00
-    output_price_per_1m: 30.00
+      o4-mini:
+        input_per_1k: 0.0011         # $1.10/1M
+        output_per_1k: 0.0044        # $4.40/1M
+        context_window: 200000
+        max_output: 100000
+        tier: mid
+        notes: "Budget reasoning. ~50% cost of o3."
 
-  - name: gpt-4-turbo-2024-04-09
-    normalized_name: gpt-4-turbo
-    provider: openai
-    input_price_per_1m: 10.00
-    output_price_per_1m: 30.00
+      # ── Budget Models ──
+      gpt-5-mini:
+        input_per_1k: 0.00025        # $0.25/1M
+        output_per_1k: 0.002         # $2.00/1M
+        context_window: 400000
+        max_output: 64000
+        tier: budget
+        notes: "Budget flagship. 5x cheaper than GPT-5."
 
-  - name: gpt-4-turbo-preview
-    normalized_name: gpt-4-turbo
-    provider: openai
-    input_price_per_1m: 10.00
-    output_price_per_1m: 30.00
+      gpt-4.1-mini:
+        input_per_1k: 0.0004         # $0.40/1M
+        output_per_1k: 0.0016        # $1.60/1M
+        cached_input_per_1k: 0.0001  # $0.10/1M
+        context_window: 1000000
+        max_output: 64000
+        tier: budget
+        notes: "Budget long-context."
 
-  # GPT-4 models
-  - name: gpt-4
-    normalized_name: gpt-4
-    provider: openai
-    input_price_per_1m: 30.00
-    output_price_per_1m: 60.00
+      gpt-4.1-nano:
+        input_per_1k: 0.0001         # $0.10/1M
+        output_per_1k: 0.0004        # $0.40/1M
+        cached_input_per_1k: 0.000025 # $0.025/1M
+        context_window: 1000000
+        max_output: 64000
+        tier: budget
+        notes: "Cheapest OpenAI model. High-volume classification, routing."
 
-  - name: gpt-4-0613
-    normalized_name: gpt-4
-    provider: openai
-    input_price_per_1m: 30.00
-    output_price_per_1m: 60.00
+      gpt-4o-mini:
+        input_per_1k: 0.00015        # $0.15/1M
+        output_per_1k: 0.0006        # $0.60/1M
+        cached_input_per_1k: 0.000075 # $0.075/1M
+        context_window: 128000
+        max_output: 16000
+        tier: budget
+        notes: "Previous-gen budget. Still widely deployed."
 
-  # GPT-3.5 Turbo models
-  - name: gpt-3.5-turbo
-    normalized_name: gpt-3.5-turbo
-    provider: openai
-    input_price_per_1m: 0.50
-    output_price_per_1m: 1.50
+      # ── Legacy (still in production use) ──
+      gpt-4-turbo:
+        input_per_1k: 0.01           # $10.00/1M
+        output_per_1k: 0.03          # $30.00/1M
+        context_window: 128000
+        max_output: 4096
+        tier: legacy
+        notes: "Deprecated. Users should migrate to GPT-5 or GPT-4o."
 
-  - name: gpt-3.5-turbo-0125
-    normalized_name: gpt-3.5-turbo
-    provider: openai
-    input_price_per_1m: 0.50
-    output_price_per_1m: 1.50
+      gpt-4:
+        input_per_1k: 0.03           # $30.00/1M
+        output_per_1k: 0.06          # $60.00/1M
+        context_window: 8192
+        max_output: 8192
+        tier: legacy
+        notes: "Deprecated. 24x more expensive than GPT-5 for input."
 
-  - name: gpt-3.5-turbo-1106
-    normalized_name: gpt-3.5-turbo
-    provider: openai
-    input_price_per_1m: 1.00
-    output_price_per_1m: 2.00
+      gpt-3.5-turbo:
+        input_per_1k: 0.0005         # $0.50/1M
+        output_per_1k: 0.0015        # $1.50/1M
+        context_window: 16384
+        max_output: 4096
+        tier: legacy
+        notes: "Deprecated. GPT-4.1-nano is cheaper and better."
 
-  # GPT-4o (additional snapshots)
-  - name: gpt-4o-2024-08-06
-    normalized_name: gpt-4o
-    provider: openai
-    input_price_per_1m: 2.50
-    output_price_per_1m: 10.00
+      # ── Embeddings ──
+      text-embedding-3-small:
+        input_per_1k: 0.00002        # $0.02/1M
+        output_per_1k: 0             # N/A
+        tier: embedding
+        notes: "Recommended for most embedding use cases."
 
-  - name: gpt-4o-2024-05-13
-    normalized_name: gpt-4o
-    provider: openai
-    input_price_per_1m: 5.00
-    output_price_per_1m: 15.00
+      text-embedding-3-large:
+        input_per_1k: 0.00013        # $0.13/1M
+        output_per_1k: 0             # N/A
+        tier: embedding
+        notes: "Higher quality, 6.5x more expensive than small."
 
-  # O1 models
-  - name: o1
-    normalized_name: o1
-    provider: openai
-    input_price_per_1m: 15.00
-    output_price_per_1m: 60.00
+    # Fallback for unknown OpenAI models
+    default_input_per_1k: 0.002      # ~GPT-4.1 level as safe default
+    default_output_per_1k: 0.008
 
-  - name: o1-preview
-    normalized_name: o1
-    provider: openai
-    input_price_per_1m: 15.00
-    output_price_per_1m: 60.00
+  anthropic:
+    models:
+      # ── Current Generation (4.5 / 4.6) ──
+      claude-opus-4-6:
+        input_per_1k: 0.005          # $5.00/1M
+        output_per_1k: 0.025         # $25.00/1M
+        cached_input_per_1k: 0.0005  # 10% of input (cache hit)
+        context_window: 1000000
+        tier: flagship
+        notes: "Most intelligent. Standard pricing up to 1M context."
 
-  - name: o1-mini
-    normalized_name: o1-mini
-    provider: openai
-    input_price_per_1m: 3.00
-    output_price_per_1m: 12.00
+      claude-sonnet-4-6:
+        input_per_1k: 0.003          # $3.00/1M
+        output_per_1k: 0.015         # $15.00/1M
+        cached_input_per_1k: 0.0003  # 10% of input
+        context_window: 1000000
+        tier: mid
+        notes: "Balanced intelligence + cost. 1M context at standard price."
 
-  # O3 models
-  - name: o3
-    normalized_name: o3
-    provider: openai
-    input_price_per_1m: 10.00
-    output_price_per_1m: 40.00
+      claude-opus-4-5:
+        input_per_1k: 0.005          # $5.00/1M
+        output_per_1k: 0.025         # $25.00/1M
+        cached_input_per_1k: 0.0005
+        context_window: 1000000
+        tier: flagship
+        notes: "Premium quality. Same pricing as Opus 4.6."
 
-  - name: o3-mini
-    normalized_name: o3-mini
-    provider: openai
-    input_price_per_1m: 1.10
-    output_price_per_1m: 4.40
+      claude-sonnet-4-5:
+        input_per_1k: 0.003          # $3.00/1M
+        output_per_1k: 0.015         # $15.00/1M
+        cached_input_per_1k: 0.0003
+        context_window: 1000000
+        tier: mid
+        notes: "Best for coding (80.9% SWE-bench). 1M context."
 
-  # O4 models
-  - name: o4-mini
-    normalized_name: o4-mini
-    provider: openai
-    input_price_per_1m: 1.10
-    output_price_per_1m: 4.40
+      claude-haiku-4-5:
+        input_per_1k: 0.001          # $1.00/1M
+        output_per_1k: 0.005         # $5.00/1M
+        cached_input_per_1k: 0.0001
+        context_window: 200000
+        tier: budget
+        notes: "Fastest + cheapest current-gen. Near-frontier performance."
 
-  # Anthropic — Claude 4 family
-  - name: claude-opus-4-5
-    normalized_name: claude-opus-4-5
-    provider: anthropic
-    input_price_per_1m: 15.00
-    output_price_per_1m: 75.00
+      # ── Legacy (still billed at old rates) ──
+      claude-opus-4-1:
+        input_per_1k: 0.015          # $15.00/1M
+        output_per_1k: 0.075         # $75.00/1M
+        context_window: 200000
+        tier: legacy
+        notes: "3x more expensive than Opus 4.5/4.6. Migrate."
 
-  - name: claude-opus-4-6
-    normalized_name: claude-opus-4-6
-    provider: anthropic
-    input_price_per_1m: 15.00
-    output_price_per_1m: 75.00
+      claude-sonnet-4:
+        input_per_1k: 0.003          # $3.00/1M
+        output_per_1k: 0.015         # $15.00/1M
+        context_window: 1000000
+        tier: mid
+        notes: "Same price as Sonnet 4.5/4.6."
 
-  - name: claude-sonnet-4-6
-    normalized_name: claude-sonnet-4-6
-    provider: anthropic
-    input_price_per_1m: 3.00
-    output_price_per_1m: 15.00
+      claude-haiku-3-5:
+        input_per_1k: 0.0008         # $0.80/1M
+        output_per_1k: 0.004         # $4.00/1M
+        context_window: 200000
+        tier: budget
+        notes: "Older budget option."
 
-  - name: claude-sonnet-4-5-20250929
-    normalized_name: claude-sonnet-4-5
-    provider: anthropic
-    input_price_per_1m: 3.00
-    output_price_per_1m: 15.00
+      claude-haiku-3:
+        input_per_1k: 0.00025        # $0.25/1M
+        output_per_1k: 0.00125       # $1.25/1M
+        context_window: 200000
+        tier: budget
+        notes: "Cheapest Anthropic model."
 
-  - name: claude-sonnet-4-20250514
-    normalized_name: claude-sonnet-4
-    provider: anthropic
-    input_price_per_1m: 3.00
-    output_price_per_1m: 15.00
+    # Fallback for unknown Anthropic models
+    default_input_per_1k: 0.003      # ~Sonnet level as safe default
+    default_output_per_1k: 0.015
 
-  - name: claude-haiku-4-5-20251001
-    normalized_name: claude-haiku-4-5
-    provider: anthropic
-    input_price_per_1m: 1.00
-    output_price_per_1m: 5.00
+  nvidia:
+    models:
+      # NVIDIA NIM / build.nvidia.com pricing
+      # Note: NVIDIA pricing varies by deployment (cloud vs self-hosted NIM)
+      # These are build.nvidia.com API prices
+      llama-3.1-405b:
+        input_per_1k: 0.005
+        output_per_1k: 0.016
+        tier: flagship
+        notes: "Meta Llama 3.1 405B via NVIDIA NIM."
 
-  # Anthropic — Claude 3.5 family
-  - name: claude-3-5-sonnet-20241022
-    normalized_name: claude-3-5-sonnet
-    provider: anthropic
-    input_price_per_1m: 3.00
-    output_price_per_1m: 15.00
+      llama-3.1-70b:
+        input_per_1k: 0.00035
+        output_per_1k: 0.0004
+        tier: mid
+        notes: "Meta Llama 3.1 70B via NVIDIA NIM."
 
-  - name: claude-3-5-sonnet-20240620
-    normalized_name: claude-3-5-sonnet
-    provider: anthropic
-    input_price_per_1m: 3.00
-    output_price_per_1m: 15.00
+      llama-3.1-8b:
+        input_per_1k: 0.0001
+        output_per_1k: 0.00015
+        tier: budget
+        notes: "Meta Llama 3.1 8B via NVIDIA NIM."
 
-  - name: claude-3-5-haiku-20241022
-    normalized_name: claude-3-5-haiku
-    provider: anthropic
-    input_price_per_1m: 0.80
-    output_price_per_1m: 4.00
+      mixtral-8x22b:
+        input_per_1k: 0.0012
+        output_per_1k: 0.0012
+        tier: mid
+        notes: "Mistral Mixtral 8x22B via NVIDIA NIM."
 
-  - name: claude-haiku-3-5-20241022
-    normalized_name: claude-haiku-3-5
-    provider: anthropic
-    input_price_per_1m: 0.80
-    output_price_per_1m: 4.00
+    default_input_per_1k: 0.001
+    default_output_per_1k: 0.002
 
-  # Anthropic — Claude 3 family
-  - name: claude-3-opus-20240229
-    normalized_name: claude-3-opus
-    provider: anthropic
-    input_price_per_1m: 15.00
-    output_price_per_1m: 75.00
+# ─── Model Equivalence Map (for cross-provider recommendations) ───
+# Used by recommendation rules and Phase 2 cross-provider comparison.
+# quality_parity: exact | approximate | lower
+model_equivalences:
+  - provider_a: openai
+    model_a: gpt-5
+    provider_b: anthropic
+    model_b: claude-sonnet-4-6
+    quality_parity: approximate
+    notes: "Both are primary production models. Different strengths."
 
-  - name: claude-3-sonnet-20240229
-    normalized_name: claude-3-sonnet
-    provider: anthropic
-    input_price_per_1m: 3.00
-    output_price_per_1m: 15.00
+  - provider_a: openai
+    model_a: gpt-5-mini
+    provider_b: anthropic
+    model_b: claude-haiku-4-5
+    quality_parity: approximate
+    notes: "Budget tier equivalents."
 
-  - name: claude-3-haiku-20240307
-    normalized_name: claude-3-haiku
-    provider: anthropic
-    input_price_per_1m: 0.25
-    output_price_per_1m: 1.25
+  - provider_a: openai
+    model_a: gpt-4o
+    provider_b: anthropic
+    model_b: claude-sonnet-4-5
+    quality_parity: approximate
 
-  # Nvidia NIM — popular models (nim.developer.nvidia.com pricing)
-  - name: meta/llama-3.1-405b-instruct
-    normalized_name: llama-3.1-405b
-    provider: nvidia
-    input_price_per_1m: 3.50
-    output_price_per_1m: 3.50
+  - provider_a: openai
+    model_a: gpt-4o-mini
+    provider_b: anthropic
+    model_b: claude-haiku-4-5
+    quality_parity: approximate
 
-  - name: meta/llama-3.1-70b-instruct
-    normalized_name: llama-3.1-70b
-    provider: nvidia
-    input_price_per_1m: 0.35
-    output_price_per_1m: 0.40
+# ─── Downgrade Paths (for Rule 1: Model Downgrade recommendation) ───
+# Maps expensive model → cheaper alternative within the same provider.
+# The recommendation engine uses this to calculate savings.
+downgrade_paths:
+  openai:
+    - from: gpt-5
+      to: gpt-5-mini
+      savings_pct: 80          # input: 80% cheaper, output: 80% cheaper
+      quality_note: "Good for simple tasks <500 tokens. A/B test first."
+      risk: low
 
-  - name: meta/llama-3.1-8b-instruct
-    normalized_name: llama-3.1-8b
-    provider: nvidia
-    input_price_per_1m: 0.05
-    output_price_per_1m: 0.05
+    - from: gpt-4o
+      to: gpt-4o-mini
+      savings_pct: 94          # input: 94% cheaper
+      quality_note: "Handles classification, extraction, simple Q&A well."
+      risk: low
 
-  - name: meta/llama-3.3-70b-instruct
-    normalized_name: llama-3.3-70b
-    provider: nvidia
-    input_price_per_1m: 0.35
-    output_price_per_1m: 0.40
+    - from: gpt-4.1
+      to: gpt-4.1-mini
+      savings_pct: 80
+      quality_note: "Same 1M context. Good for long-doc tasks that aren't complex."
+      risk: low
 
-  - name: mistralai/mistral-large-2-instruct
-    normalized_name: mistral-large-2
-    provider: nvidia
-    input_price_per_1m: 2.00
-    output_price_per_1m: 6.00
+    - from: gpt-4.1
+      to: gpt-4.1-nano
+      savings_pct: 95
+      quality_note: "Cheapest option. Best for high-volume classification/routing."
+      risk: medium
 
-  - name: mistralai/mixtral-8x7b-instruct-v0.1
-    normalized_name: mixtral-8x7b
-    provider: nvidia
-    input_price_per_1m: 0.24
-    output_price_per_1m: 0.24
+    - from: o3
+      to: o4-mini
+      savings_pct: 45
+      quality_note: "Good for moderate reasoning. May struggle with hardest problems."
+      risk: medium
 
-  - name: google/gemma-7b
-    normalized_name: gemma-7b
-    provider: nvidia
-    input_price_per_1m: 0.20
-    output_price_per_1m: 0.20
+    - from: gpt-4
+      to: gpt-5-mini
+      savings_pct: 97          # Legacy GPT-4 → modern budget = massive savings
+      quality_note: "GPT-5 Mini is BETTER and 97% cheaper than GPT-4. Upgrade immediately."
+      risk: negative            # Actually improves quality
 
-# Per-provider default fallback pricing for unknown models
-defaults:
-  - provider: openai
-    input_price_per_1m: 10.00
-    output_price_per_1m: 30.00
+    - from: gpt-4-turbo
+      to: gpt-5
+      savings_pct: 88
+      quality_note: "GPT-5 is better and cheaper. No reason to stay on GPT-4 Turbo."
+      risk: negative
 
-  - provider: anthropic
-    input_price_per_1m: 3.00
-    output_price_per_1m: 15.00
+    - from: gpt-3.5-turbo
+      to: gpt-4.1-nano
+      savings_pct: 73
+      quality_note: "GPT-4.1 Nano is better and cheaper. Migrate."
+      risk: negative
 
-  - provider: nvidia
-    input_price_per_1m: 0.50
-    output_price_per_1m: 0.50
+  anthropic:
+    - from: claude-opus-4-6
+      to: claude-sonnet-4-6
+      savings_pct: 40
+      quality_note: "Sonnet handles most production tasks well. Reserve Opus for complex reasoning."
+      risk: low
 
-# Global fallback (if provider not in defaults list)
-global_default:
-  input_price_per_1m: 5.00
-  output_price_per_1m: 20.00
+    - from: claude-sonnet-4-6
+      to: claude-haiku-4-5
+      savings_pct: 67
+      quality_note: "Haiku is fast and cheap. Good for simple tasks, classification."
+      risk: low
+
+    - from: claude-opus-4-1
+      to: claude-opus-4-6
+      savings_pct: 67
+      quality_note: "Opus 4.6 is better AND 67% cheaper. Upgrade immediately."
+      risk: negative
+
+    - from: claude-opus-4-1
+      to: claude-sonnet-4-6
+      savings_pct: 80
+      quality_note: "Sonnet 4.6 is comparable for most tasks at 80% less cost."
+      risk: low
+
+# ─── Embedding Downgrade Paths (for Rule 3: Cheaper Embeddings) ───
+embedding_downgrades:
+  openai:
+    - from: text-embedding-ada-002
+      to: text-embedding-3-small
+      savings_pct: 85
+      quality_note: "Legacy model. text-embedding-3-small is better and cheaper."
+
+    - from: text-embedding-3-large
+      to: text-embedding-3-small
+      savings_pct: 85
+      quality_note: "<2% quality difference for texts under 500 tokens."
