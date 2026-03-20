@@ -11,6 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/preto-ai/preto-proxy/internal/cache"
+	"github.com/preto-ai/preto-proxy/internal/guardrails"
 	"github.com/preto-ai/preto-proxy/internal/logging"
 	chimiddleware "github.com/preto-ai/preto-proxy/internal/middleware"
 	"github.com/preto-ai/preto-proxy/internal/models"
@@ -33,6 +35,8 @@ type Handler struct {
 	mismatchDetector *ProviderMismatchDetector
 	pricingTable     *pricing.Table
 	routingEngine    *routing.Engine
+	cache            cache.Cache
+	masker           *guardrails.Masker
 }
 
 // NewHandler creates a new proxy handler
@@ -111,6 +115,50 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					modelName,
 				).Inc()
 			}
+		}
+	}
+
+	// WS9: Model allowlist enforcement — reject requests for models not in the key's allowlist.
+	if len(workspaceCtx.AllowedModels) > 0 && modelName != "" {
+		allowed := false
+		for _, m := range workspaceCtx.AllowedModels {
+			if m == modelName {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			h.logger.Warn("model not in allowlist",
+				zap.String("model", modelName),
+				zap.Strings("allowed", workspaceCtx.AllowedModels),
+			)
+			http.Error(w, `{"error":{"code":"model_not_allowed","message":"model not permitted by API key allowlist"}}`, http.StatusForbidden)
+			return
+		}
+	}
+
+	// WS7: Cache lookup — check for cached response before forwarding to upstream.
+	if h.cache != nil {
+		cacheKey := cache.GenerateKey(reqBody)
+		result, cacheErr := h.cache.Get(cacheKey)
+		if cacheErr == nil && result.Hit {
+			w.Header().Set("X-Preto-Cache", "HIT")
+			for k, v := range result.Response.Headers {
+				w.Header().Set(k, v)
+			}
+			w.WriteHeader(result.Response.StatusCode)
+			w.Write(result.Response.Body)
+			return
+		}
+	}
+
+	// WS11: PII masking — mask PII in request body before forwarding to upstream.
+	var maskMapping *guardrails.MaskMapping
+	if h.masker != nil && workspaceCtx.GuardrailsEnabled {
+		maskedBody, mapping := h.masker.Mask(string(reqBody))
+		if len(mapping.Entries) > 0 {
+			reqBody = []byte(maskedBody)
+			maskMapping = mapping
 		}
 	}
 
@@ -255,6 +303,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.logger.Error("failed to read response body", zap.Error(err))
 		httputil.ErrorResponse(w, models.ErrInternalServerResponse())
 		return
+	}
+
+	// WS7: Store response in cache on miss (successful responses only)
+	if h.cache != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		cacheKey := cache.GenerateKey(reqBody)
+		headers := make(map[string]string)
+		for k := range resp.Header {
+			headers[k] = resp.Header.Get(k)
+		}
+		_ = h.cache.Set(cacheKey, &cache.CachedResponse{
+			StatusCode: resp.StatusCode,
+			Headers:    headers,
+			Body:       respBody,
+			Model:      modelName,
+		}, 1*time.Hour)
+		w.Header().Set("X-Preto-Cache", "MISS")
+	}
+
+	// WS11: Unmask PII in response body before returning to client
+	if maskMapping != nil && len(maskMapping.Entries) > 0 {
+		respBody = []byte(h.masker.Unmask(string(respBody), maskMapping))
 	}
 
 	// Copy response headers

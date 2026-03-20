@@ -46,4 +46,11 @@ type WorkspaceContext struct {
 	// Timezone for month-key calculation (e.g. "America/New_York", "Asia/Kolkata").
 	// Defaults to "UTC" if empty.
 	Timezone string
+
+	// Per-key model allowlist — populated from API key config.
+	// Empty/nil means all models are permitted.
+	AllowedModels []string
+
+	// Guardrails — PII masking enabled for this workspace.
+	GuardrailsEnabled bool
 }
