@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/preto-ai/preto-proxy/internal/auth"
 	"github.com/preto-ai/preto-proxy/internal/models"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
@@ -14,14 +13,20 @@ type contextKey string
 
 const WorkspaceContextKey contextKey = "workspace_context"
 
+// KeyValidator validates API keys and returns workspace context.
+// *auth.KeyStore satisfies this interface.
+type KeyValidator interface {
+	ValidateAndGetWorkspace(ctx context.Context, apiKey string) (*models.WorkspaceContext, error)
+}
+
 // Authenticator handles X-Preto-Key validation
 type Authenticator struct {
-	keyStore *auth.KeyStore
+	keyStore KeyValidator
 	logger   *zap.Logger
 }
 
 // NewAuthenticator creates a new authenticator middleware
-func NewAuthenticator(keyStore *auth.KeyStore, logger *zap.Logger) *Authenticator {
+func NewAuthenticator(keyStore KeyValidator, logger *zap.Logger) *Authenticator {
 	return &Authenticator{
 		keyStore: keyStore,
 		logger:   logger,
