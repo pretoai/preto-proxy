@@ -150,6 +150,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			budgetMode,
 			workspaceCtx.MonthlyCostLimitUSD,
 			estimatedCostUSD,
+			workspaceCtx.Timezone,
 		)
 		if err != nil {
 			h.logger.Error("budget reservation failed", zap.Error(err))
@@ -238,7 +239,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if estimatedCostUSD > 0 {
 			wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
 			go func() {
-				if releaseErr := h.planLimits.ReleaseBudget(r.Context(), wsID, estimatedCostUSD); releaseErr != nil {
+				if releaseErr := h.planLimits.ReleaseBudget(r.Context(), wsID, estimatedCostUSD, workspaceCtx.Timezone); releaseErr != nil {
 					h.logger.Warn("failed to release budget reservation", zap.Error(releaseErr))
 				}
 			}()
@@ -293,7 +294,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if settleErr := h.planLimits.SettleBudget(settleCtx, wsID, estimatedCostUSD, actualCost); settleErr != nil {
+			if settleErr := h.planLimits.SettleBudget(settleCtx, wsID, estimatedCostUSD, actualCost, workspaceCtx.Timezone); settleErr != nil {
 				h.logger.Warn("failed to settle budget", zap.Error(settleErr))
 			}
 		}()

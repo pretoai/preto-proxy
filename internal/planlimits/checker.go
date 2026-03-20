@@ -14,9 +14,12 @@ import (
 type BudgetMode string
 
 const (
-	BudgetModeNone BudgetMode = "none" // No enforcement
-	BudgetModeSoft BudgetMode = "soft" // Log but don't block
-	BudgetModeHard BudgetMode = "hard" // Block with 429
+	BudgetModeNone BudgetMode = "none"
+	BudgetModeSoft BudgetMode = "soft"
+	BudgetModeHard BudgetMode = "hard"
+
+	maxRetries    = 3
+	retryInterval = 100 * time.Millisecond
 )
 
 // BudgetCheckResult is the result of a budget check
@@ -27,8 +30,27 @@ type BudgetCheckResult struct {
 	LimitUSD float64
 }
 
+// Lua script for atomic check-and-reserve: increments spend and returns new value + whether it exceeds limit
+// This eliminates the TOCTOU race between reading current spend and incrementing
+var reserveBudgetScript = `
+local key = KEYS[1]
+local amount = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+
+local current = tonumber(redis.call('GET', key) or '0')
+local new_val = current + amount
+
+redis.call('SET', key, tostring(new_val))
+redis.call('EXPIRE', key, 7776000)
+
+if new_val > limit then
+    return {1, tostring(new_val)}
+else
+    return {0, tostring(new_val)}
+end
+`
+
 // Checker checks plan limits for workspaces
-// Gap #5: Plan limits NEVER block requests - they only control logging
 type Checker struct {
 	redis  *redis.Client
 	logger *zap.Logger
@@ -43,42 +65,29 @@ func NewChecker(redis *redis.Client, logger *zap.Logger) *Checker {
 }
 
 // CheckPlanLimit checks if a workspace has exceeded its plan limit
-// Gap #5: Returns (shouldLog bool, error)
-// - If within limit: shouldLog=true
-// - If over limit: shouldLog=false, increments untracked counter
-// - Never returns an error that would block the request
 func (c *Checker) CheckPlanLimit(ctx context.Context, workspace *models.WorkspaceContext) bool {
-	// If no plan limit set, allow logging
 	if workspace.PlanLimit == 0 {
 		return true
 	}
 
-	// Check if over limit
 	if workspace.CurrentUsage >= workspace.PlanLimit {
 		c.logger.Warn("workspace exceeded plan limit",
 			zap.Int64("workspace_id", workspace.WorkspaceID),
 			zap.Int64("plan_limit", workspace.PlanLimit),
 			zap.Int64("current_usage", workspace.CurrentUsage),
 		)
-
-		// Gap #5: Increment untracked requests counter
-		go c.incrementUntrackedRequests(fmt.Sprintf("%d", workspace.WorkspaceID))
-
-		// Return false = skip logging
+		go c.incrementUntrackedRequests(fmt.Sprintf("%d", workspace.WorkspaceID), workspace.Timezone)
 		return false
 	}
 
-	// Within limit - allow logging
 	return true
 }
 
-// Gap #5: Increment untracked requests counter (fire-and-forget)
-func (c *Checker) incrementUntrackedRequests(workspaceID string) {
+func (c *Checker) incrementUntrackedRequests(workspaceID string, timezone string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	// Get current month key
-	monthKey := fmt.Sprintf("untracked:%s:%s", workspaceID, time.Now().Format("2006-01"))
+	monthKey := fmt.Sprintf("untracked:%s:%s", workspaceID, c.monthString(timezone))
 
 	_, err := c.redis.Incr(ctx, monthKey)
 	if err != nil {
@@ -89,7 +98,6 @@ func (c *Checker) incrementUntrackedRequests(workspaceID string) {
 		return
 	}
 
-	// Set expiration (90 days)
 	c.redis.Expire(ctx, monthKey, 90*24*time.Hour)
 }
 
@@ -99,7 +107,6 @@ func (c *Checker) GetUntrackedRequests(ctx context.Context, workspaceID string, 
 
 	count, err := c.redis.Client().Get(ctx, monthKey).Int64()
 	if err != nil {
-		// Key not found = 0 untracked requests
 		return 0, nil
 	}
 
@@ -107,71 +114,128 @@ func (c *Checker) GetUntrackedRequests(ctx context.Context, workspaceID string, 
 }
 
 // ReserveBudget reserves estimated cost before forwarding the request.
-// Returns (result, error). If hard block exceeded, caller should return 429.
-func (c *Checker) ReserveBudget(ctx context.Context, workspaceID string, mode BudgetMode, limitUSD float64, estimatedCostUSD float64) (BudgetCheckResult, error) {
+// Uses Lua script for atomic check-and-increment to prevent TOCTOU race conditions.
+func (c *Checker) ReserveBudget(ctx context.Context, workspaceID string, mode BudgetMode, limitUSD float64, estimatedCostUSD float64, timezone string) (BudgetCheckResult, error) {
 	if mode == BudgetModeNone || limitUSD <= 0 {
 		return BudgetCheckResult{Exceeded: false}, nil
 	}
 
-	monthKey := c.monthlySpendKey(workspaceID)
+	monthKey := c.monthlySpendKey(workspaceID, timezone)
 
-	// Atomically increment and get new value
-	newVal, err := c.redis.Client().IncrByFloat(ctx, monthKey, estimatedCostUSD).Result()
+	// Use Lua script for atomic check-and-reserve
+	result, err := c.redis.Client().Eval(ctx, reserveBudgetScript, []string{monthKey},
+		fmt.Sprintf("%.6f", estimatedCostUSD),
+		fmt.Sprintf("%.6f", limitUSD),
+	).Result()
 	if err != nil {
-		// Redis failure - allow request (fail open)
-		c.logger.Error("failed to reserve budget", zap.Error(err), zap.String("workspace_id", workspaceID))
+		// Redis failure - fail open (allow request)
+		c.logger.Error("failed to reserve budget (Lua)", zap.Error(err), zap.String("workspace_id", workspaceID))
 		return BudgetCheckResult{Exceeded: false}, nil
 	}
 
-	// Set TTL on first write (90 days)
-	c.redis.Client().Expire(ctx, monthKey, 90*24*time.Hour)
-
-	if newVal > limitUSD {
-		return BudgetCheckResult{
-			Exceeded: true,
-			Mode:     mode,
-			SpendUSD: newVal,
-			LimitUSD: limitUSD,
-		}, nil
+	// Parse Lua script result
+	vals, ok := result.([]interface{})
+	if !ok || len(vals) < 2 {
+		c.logger.Error("unexpected Lua script result", zap.Any("result", result))
+		return BudgetCheckResult{Exceeded: false}, nil
 	}
 
+	exceeded := vals[0].(int64) == 1
+	spendStr, _ := vals[1].(string)
+	var spendUSD float64
+	fmt.Sscanf(spendStr, "%f", &spendUSD)
+
 	return BudgetCheckResult{
-		Exceeded: false,
+		Exceeded: exceeded,
 		Mode:     mode,
-		SpendUSD: newVal,
+		SpendUSD: spendUSD,
 		LimitUSD: limitUSD,
 	}, nil
 }
 
 // SettleBudget adjusts the spend counter from estimated to actual cost.
-// Called async after response completes.
-func (c *Checker) SettleBudget(ctx context.Context, workspaceID string, estimatedCostUSD, actualCostUSD float64) error {
+// Retries up to 3 times on failure to prevent budget ledger corruption.
+func (c *Checker) SettleBudget(ctx context.Context, workspaceID string, estimatedCostUSD, actualCostUSD float64, timezone string) error {
 	delta := actualCostUSD - estimatedCostUSD
 	if delta == 0 {
 		return nil
 	}
-	monthKey := c.monthlySpendKey(workspaceID)
-	_, err := c.redis.Client().IncrByFloat(ctx, monthKey, delta).Result()
-	return err
+	monthKey := c.monthlySpendKey(workspaceID, timezone)
+
+	var lastErr error
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		_, err := c.redis.Client().IncrByFloat(ctx, monthKey, delta).Result()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		c.logger.Warn("settle budget retry",
+			zap.Int("attempt", attempt+1),
+			zap.Error(err),
+			zap.String("workspace_id", workspaceID),
+		)
+		if attempt < maxRetries-1 {
+			time.Sleep(retryInterval * time.Duration(attempt+1))
+		}
+	}
+
+	c.logger.Error("settle budget failed after retries",
+		zap.Error(lastErr),
+		zap.String("workspace_id", workspaceID),
+		zap.Float64("delta", delta),
+	)
+	return lastErr
 }
 
 // ReleaseBudget releases the reservation when a request fails.
-func (c *Checker) ReleaseBudget(ctx context.Context, workspaceID string, estimatedCostUSD float64) error {
-	monthKey := c.monthlySpendKey(workspaceID)
-	_, err := c.redis.Client().IncrByFloat(ctx, monthKey, -estimatedCostUSD).Result()
-	return err
+// Retries up to 3 times on failure.
+func (c *Checker) ReleaseBudget(ctx context.Context, workspaceID string, estimatedCostUSD float64, timezone string) error {
+	monthKey := c.monthlySpendKey(workspaceID, timezone)
+
+	var lastErr error
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		_, err := c.redis.Client().IncrByFloat(ctx, monthKey, -estimatedCostUSD).Result()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		c.logger.Warn("release budget retry",
+			zap.Int("attempt", attempt+1),
+			zap.Error(err),
+			zap.String("workspace_id", workspaceID),
+		)
+		if attempt < maxRetries-1 {
+			time.Sleep(retryInterval * time.Duration(attempt+1))
+		}
+	}
+
+	c.logger.Error("release budget failed after retries",
+		zap.Error(lastErr),
+		zap.String("workspace_id", workspaceID),
+	)
+	return lastErr
 }
 
 // GetMonthlySpend returns the current monthly spend in USD for a workspace.
-func (c *Checker) GetMonthlySpend(ctx context.Context, workspaceID string) (float64, error) {
-	monthKey := c.monthlySpendKey(workspaceID)
+func (c *Checker) GetMonthlySpend(ctx context.Context, workspaceID string, timezone string) (float64, error) {
+	monthKey := c.monthlySpendKey(workspaceID, timezone)
 	val, err := c.redis.Client().Get(ctx, monthKey).Float64()
 	if err != nil {
-		return 0, nil // Key not found = zero spend
+		return 0, nil
 	}
 	return val, nil
 }
 
-func (c *Checker) monthlySpendKey(workspaceID string) string {
-	return fmt.Sprintf("ws:%s:monthly_spend:%s", workspaceID, time.Now().Format("2006-01"))
+// monthString returns the current month string in the given timezone
+func (c *Checker) monthString(timezone string) string {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		// Fallback to UTC if invalid timezone
+		return time.Now().UTC().Format("2006-01")
+	}
+	return time.Now().In(loc).Format("2006-01")
+}
+
+func (c *Checker) monthlySpendKey(workspaceID string, timezone string) string {
+	return fmt.Sprintf("ws:%s:monthly_spend:%s", workspaceID, c.monthString(timezone))
 }

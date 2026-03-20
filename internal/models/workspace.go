@@ -42,4 +42,8 @@ type WorkspaceContext struct {
 	RoutingDryRunOverride      bool
 	RoutingEnabledAt           time.Time
 	RoutingConfidenceThreshold float64
+
+	// Timezone for month-key calculation (e.g. "America/New_York", "Asia/Kolkata").
+	// Defaults to "UTC" if empty.
+	Timezone string
 }
