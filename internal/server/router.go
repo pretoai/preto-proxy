@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 
+	sentryhttp "github.com/getsentry/sentry-go/http"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/preto-ai/preto-proxy/internal/health"
@@ -26,6 +27,7 @@ func NewRouter(deps *RouterDeps) http.Handler {
 
 	// Global middleware
 	r.Use(middleware.RequestID)
+	r.Use(sentryhttp.New(sentryhttp.Options{Repanic: true}).Handle)
 	r.Use(chimiddleware.Logger(deps.Logger))
 	r.Use(chimiddleware.Recoverer(deps.Logger))
 	r.Use(middleware.RealIP)

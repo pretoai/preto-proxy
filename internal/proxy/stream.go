@@ -113,7 +113,7 @@ func (h *Handler) HandleStreaming(
 		if estimatedCostUSD > 0 && h.planLimits != nil {
 			wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
 			go func() {
-				if releaseErr := h.planLimits.ReleaseBudget(context.Background(), wsID, estimatedCostUSD); releaseErr != nil {
+				if releaseErr := h.planLimits.ReleaseBudget(context.Background(), wsID, estimatedCostUSD, workspaceCtx.Timezone); releaseErr != nil {
 					h.logger.Warn("failed to release streaming budget reservation", zap.Error(releaseErr))
 				}
 			}()
@@ -190,7 +190,7 @@ func (h *Handler) HandleStreaming(
 		go func() {
 			settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if settleErr := h.planLimits.SettleBudget(settleCtx, wsID, estimatedCostUSD, actualCostUSD); settleErr != nil {
+			if settleErr := h.planLimits.SettleBudget(settleCtx, wsID, estimatedCostUSD, actualCostUSD, workspaceCtx.Timezone); settleErr != nil {
 				h.logger.Warn("failed to settle streaming budget", zap.Error(settleErr))
 			}
 		}()

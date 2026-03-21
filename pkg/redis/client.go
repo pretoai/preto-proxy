@@ -14,6 +14,12 @@ type Client struct {
 	rdb *redis.Client
 }
 
+// NewClientFromGoRedis wraps an existing go-redis client.
+// Useful for tests that create their own redis.Client (e.g. against miniredis or a test instance).
+func NewClientFromGoRedis(rdb *redis.Client) *Client {
+	return &Client{rdb: rdb}
+}
+
 // New creates a new Redis client
 func New(ctx context.Context, cfg config.RedisConfig) (*Client, error) {
 	rdb := redis.NewClient(&redis.Options{
