@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/joho/godotenv"
 	"github.com/preto-ai/preto-proxy/internal/auth"
 	"github.com/preto-ai/preto-proxy/internal/config"
@@ -49,6 +51,23 @@ func run() error {
 		return fmt.Errorf("failed to initialize logger: %w", err)
 	}
 	defer logger.Sync()
+
+	// Initialize Sentry
+	if cfg.Server.SentryDSN != "" {
+		err := sentry.Init(sentry.ClientOptions{
+			Dsn:              cfg.Server.SentryDSN,
+			Environment:      cfg.Server.Env,
+			Release:          "preto-proxy@0.1.0",
+			TracesSampleRate: 0.1,
+			EnableTracing:    true,
+		})
+		if err != nil {
+			logger.Error("sentry initialization failed", zap.Error(err))
+		} else {
+			logger.Info("sentry initialized")
+			defer sentry.Flush(2 * time.Second)
+		}
+	}
 
 	logger.Info("starting preto-proxy",
 		zap.String("env", cfg.Server.Env),

@@ -29,6 +29,7 @@ type ServerConfig struct {
 	Env             string        `mapstructure:"env"`
 	LogLevel        string        `mapstructure:"log_level"`
 	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
+	SentryDSN       string        `mapstructure:"sentry_dsn"`
 }
 
 type PostgresConfig struct {
@@ -193,6 +194,7 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("server.env", "ENV")
 	v.BindEnv("server.log_level", "LOG_LEVEL")
 	v.BindEnv("server.shutdown_timeout", "SHUTDOWN_TIMEOUT")
+	v.BindEnv("server.sentry_dsn", "SENTRY_DSN")
 
 	// Postgres
 	v.BindEnv("postgres.host", "POSTGRES_HOST")
