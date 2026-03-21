@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,10 +20,15 @@ func testLogger() *zap.Logger {
 }
 
 func TestLangfuse_TraceIngestion(t *testing.T) {
+	var mu sync.Mutex
 	var receivedBody map[string]interface{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		err := json.NewDecoder(r.Body).Decode(&receivedBody)
+		var body map[string]interface{}
+		err := json.NewDecoder(r.Body).Decode(&body)
 		require.NoError(t, err)
+		mu.Lock()
+		receivedBody = body
+		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -46,6 +52,8 @@ func TestLangfuse_TraceIngestion(t *testing.T) {
 	// Wait for async flush
 	time.Sleep(200 * time.Millisecond)
 
+	mu.Lock()
+	defer mu.Unlock()
 	assert.NotNil(t, receivedBody)
 	batch, ok := receivedBody["batch"].([]interface{})
 	assert.True(t, ok)
@@ -109,9 +117,12 @@ func TestLangfuse_BatchFlush_After5Seconds(t *testing.T) {
 }
 
 func TestLangfuse_AuthHeaders(t *testing.T) {
+	var mu sync.Mutex
 	var authHeader string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		authHeader = r.Header.Get("Authorization")
+		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -132,6 +143,8 @@ func TestLangfuse_AuthHeaders(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	// Basic auth header should be present
+	mu.Lock()
+	defer mu.Unlock()
 	assert.NotEmpty(t, authHeader)
 	assert.Contains(t, authHeader, "Basic ")
 }
