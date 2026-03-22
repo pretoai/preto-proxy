@@ -16,6 +16,8 @@ type ModelPricing struct {
 	Provider        string  `yaml:"provider"`
 	InputPricePerM  float64 `yaml:"input_price_per_1m"`
 	OutputPricePerM float64 `yaml:"output_price_per_1m"`
+	ContextWindow   int     `yaml:"context_window"`
+	CharPricePerM   float64 `yaml:"char_price_per_1m"`
 }
 
 // ProviderDefault holds default pricing for a provider
@@ -175,6 +177,59 @@ func calculateCost(inputPricePerM, outputPricePerM float64, inputTokens, outputT
 	inputCost := (float64(inputTokens) / 1_000_000.0) * inputPricePerM
 	outputCost := (float64(outputTokens) / 1_000_000.0) * outputPricePerM
 	return inputCost + outputCost
+}
+
+// GetContextWindow returns the context window size for a model.
+// Uses the same fallback chain as CalculateCost: exact → normalized → 0.
+func (t *Table) GetContextWindow(provider, modelName string) int {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	// Step 1: Exact match
+	key := fmt.Sprintf("%s:%s", provider, modelName)
+	if pricing, ok := t.models[key]; ok && pricing.ContextWindow > 0 {
+		return pricing.ContextWindow
+	}
+
+	// Step 2: Normalized match
+	normalized := normalizeModelName(provider, modelName)
+	if normalized != modelName {
+		normalizedKey := fmt.Sprintf("%s:%s", provider, normalized)
+		if pricing, ok := t.models[normalizedKey]; ok && pricing.ContextWindow > 0 {
+			return pricing.ContextWindow
+		}
+	}
+
+	return 0
+}
+
+// CalculateCharacterCost calculates cost in USD for character-based billing (TTS)
+func (t *Table) CalculateCharacterCost(provider, modelName string, characters int) float64 {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	// Step 1: Exact match
+	key := fmt.Sprintf("%s:%s", provider, modelName)
+	if pricing, ok := t.models[key]; ok && pricing.CharPricePerM > 0 {
+		return (float64(characters) / 1_000_000.0) * pricing.CharPricePerM
+	}
+
+	// Step 2: Normalized match
+	normalized := normalizeModelName(provider, modelName)
+	if normalized != modelName {
+		normalizedKey := fmt.Sprintf("%s:%s", provider, normalized)
+		if pricing, ok := t.models[normalizedKey]; ok && pricing.CharPricePerM > 0 {
+			return (float64(characters) / 1_000_000.0) * pricing.CharPricePerM
+		}
+	}
+
+	if t.logger != nil {
+		t.logger.Warn("no character pricing found for model",
+			zap.String("provider", provider),
+			zap.String("model", modelName),
+		)
+	}
+	return 0
 }
 
 // normalizeModelName applies provider-specific normalization

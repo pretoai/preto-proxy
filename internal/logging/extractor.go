@@ -75,6 +75,15 @@ type RequestMetadata struct {
 
 	// PII
 	PIIDetectedCount int
+
+	// Phase 2: TTS character billing
+	InputCharacters int
+
+	// Phase 2: Agent run tracking
+	AgentRunID string
+
+	// Phase 2: Context window utilization
+	ContextUtilizationPct float32
 }
 
 // ExtractMetadata extracts metadata from request and response using provider interface
@@ -100,6 +109,7 @@ func ExtractMetadata(
 		Feature:           req.Header.Get("X-Preto-Feature"),
 		EndUserID:         req.Header.Get("X-Preto-User-Id"),
 		Environment:       req.Header.Get("X-Preto-Environment"),
+		AgentRunID:        req.Header.Get("X-Preto-Agent-Run-Id"),
 		Method:            req.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         req.UserAgent(),

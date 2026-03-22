@@ -239,6 +239,22 @@ func (h *Handler) HandleStreaming(
 			metadata.PIIDetectedCount = len(maskMapping.Entries)
 		}
 
+		// Phase 2: Character billing for TTS providers
+		if charProvider, ok := provider.(CharacterBillingProvider); ok {
+			if charProvider.IsCharacterBased(r.URL.Path) {
+				metadata.InputCharacters = charProvider.ExtractCharacterCount(reqBody)
+			}
+		}
+
+		// Phase 2: Context window utilization
+		if h.pricingTable != nil && metadata.PromptTokens > 0 {
+			contextWindow := h.pricingTable.GetContextWindow(provider.Name(), metadata.ModelUsed)
+			if contextWindow > 0 {
+				totalTokens := metadata.PromptTokens + metadata.CompletionTokens
+				metadata.ContextUtilizationPct = float32(totalTokens) / float32(contextWindow) * 100
+			}
+		}
+
 		logEntry := logging.CreateLogEntry(metadata)
 		h.pipeline.Log(logEntry)
 
@@ -276,6 +292,7 @@ func createStreamingMetadata(
 		Feature:           r.Header.Get("X-Preto-Feature"),
 		EndUserID:         r.Header.Get("X-Preto-User-Id"),
 		Environment:       r.Header.Get("X-Preto-Environment"),
+		AgentRunID:        r.Header.Get("X-Preto-Agent-Run-Id"),
 		Method:            r.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         r.UserAgent(),

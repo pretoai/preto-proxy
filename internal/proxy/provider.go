@@ -71,3 +71,11 @@ type Provider interface {
 	// Model normalization
 	NormalizeModelName(model string) string
 }
+
+// CharacterBillingProvider is an optional interface for providers that bill
+// by characters instead of tokens (e.g., TTS endpoints).
+type CharacterBillingProvider interface {
+	IsCharacterBased(endpoint string) bool
+	ExtractCharacterCount(reqBody []byte) int
+	BillingDimension() string // "characters"
+}

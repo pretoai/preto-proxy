@@ -283,6 +283,29 @@ func (p *OpenAIProvider) ExtractCompletionContent(body []byte) string {
 	return ""
 }
 
+// --- CharacterBillingProvider implementation for OpenAI TTS ---
+
+// IsCharacterBased returns true for TTS audio/speech endpoints
+func (p *OpenAIProvider) IsCharacterBased(endpoint string) bool {
+	return strings.Contains(endpoint, "/audio/speech")
+}
+
+// ExtractCharacterCount counts runes in the "input" field of TTS requests
+func (p *OpenAIProvider) ExtractCharacterCount(reqBody []byte) int {
+	var req struct {
+		Input string `json:"input"`
+	}
+	if err := json.Unmarshal(reqBody, &req); err != nil {
+		return 0
+	}
+	return len([]rune(req.Input))
+}
+
+// BillingDimension returns the billing unit
+func (p *OpenAIProvider) BillingDimension() string {
+	return "characters"
+}
+
 // NormalizeModelName normalizes OpenAI model names
 func (p *OpenAIProvider) NormalizeModelName(model string) string {
 	// Map of exact model names to normalized names

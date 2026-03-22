@@ -34,3 +34,12 @@ func (cc *CostCalculator) CalculateCost(
 	// The pricing table now logs warnings internally for fallback scenarios
 	return cost
 }
+
+// CalculateCharacterCost calculates cost for character-based billing (TTS)
+func (cc *CostCalculator) CalculateCharacterCost(
+	provider string,
+	model string,
+	characters int,
+) float64 {
+	return cc.pricingTable.CalculateCharacterCost(provider, model, characters)
+}

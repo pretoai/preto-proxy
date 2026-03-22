@@ -225,29 +225,98 @@ providers:
       llama-3.1-405b:
         input_per_1k: 0.005
         output_per_1k: 0.016
+        context_window: 128000
         tier: flagship
         notes: "Meta Llama 3.1 405B via NVIDIA NIM."
 
       llama-3.1-70b:
         input_per_1k: 0.00035
         output_per_1k: 0.0004
+        context_window: 128000
         tier: mid
         notes: "Meta Llama 3.1 70B via NVIDIA NIM."
 
       llama-3.1-8b:
         input_per_1k: 0.0001
         output_per_1k: 0.00015
+        context_window: 128000
         tier: budget
         notes: "Meta Llama 3.1 8B via NVIDIA NIM."
 
       mixtral-8x22b:
         input_per_1k: 0.0012
         output_per_1k: 0.0012
+        context_window: 65536
         tier: mid
         notes: "Mistral Mixtral 8x22B via NVIDIA NIM."
 
     default_input_per_1k: 0.001
     default_output_per_1k: 0.002
+
+  # ── TTS Providers (character-based billing) ──
+  elevenlabs:
+    models:
+      eleven_multilingual_v2:
+        input_per_1k: 0             # N/A (character-based)
+        output_per_1k: 0
+        char_price_per_1m: 300.0    # $0.30/1K chars = $300/1M chars
+        tier: flagship
+        notes: "Premium multilingual TTS. 29 languages."
+
+      eleven_turbo_v2_5:
+        input_per_1k: 0
+        output_per_1k: 0
+        char_price_per_1m: 150.0    # $0.15/1K chars
+        tier: mid
+        notes: "Low-latency English TTS."
+
+      eleven_flash_v2_5:
+        input_per_1k: 0
+        output_per_1k: 0
+        char_price_per_1m: 75.0     # $0.075/1K chars
+        tier: budget
+        notes: "Fastest, cheapest ElevenLabs model."
+
+    default_input_per_1k: 0
+    default_output_per_1k: 0
+
+  deepgram:
+    models:
+      aura-2:
+        input_per_1k: 0
+        output_per_1k: 0
+        char_price_per_1m: 90.0     # $0.09/1K chars
+        tier: flagship
+        notes: "Deepgram Aura 2 TTS. Low latency."
+
+      aura-asteria-en:
+        input_per_1k: 0
+        output_per_1k: 0
+        char_price_per_1m: 65.0     # $0.065/1K chars
+        tier: budget
+        notes: "Deepgram Aura Asteria English."
+
+    default_input_per_1k: 0
+    default_output_per_1k: 0
+
+  # ── OpenAI TTS Models (character-based) ──
+  # Note: These are in addition to the openai provider above.
+  # The proxy identifies TTS requests via CharacterBillingProvider interface.
+  openai_tts:
+    models:
+      tts-1:
+        input_per_1k: 0
+        output_per_1k: 0
+        char_price_per_1m: 15.0     # $15/1M chars
+        tier: budget
+        notes: "OpenAI standard TTS."
+
+      tts-1-hd:
+        input_per_1k: 0
+        output_per_1k: 0
+        char_price_per_1m: 30.0     # $30/1M chars
+        tier: mid
+        notes: "OpenAI HD TTS."
 
 # ─── Model Equivalence Map (for cross-provider recommendations) ───
 # Used by recommendation rules and Phase 2 cross-provider comparison.

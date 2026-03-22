@@ -173,6 +173,22 @@ func run() error {
 	registry.Register(nvidiaProvider)
 	logger.Info("registered provider", zap.String("provider", "nvidia"))
 
+	// Register ElevenLabs TTS provider
+	elevenlabsProvider, err := proxy.NewElevenLabsProvider(cfg.Proxy.ElevenLabs.BaseURL, cfg.Proxy.ElevenLabs)
+	if err != nil {
+		return fmt.Errorf("failed to create elevenlabs provider: %w", err)
+	}
+	registry.Register(elevenlabsProvider)
+	logger.Info("registered provider", zap.String("provider", "elevenlabs"))
+
+	// Register Deepgram TTS provider
+	deepgramProvider, err := proxy.NewDeepgramProvider(cfg.Proxy.Deepgram.BaseURL, cfg.Proxy.Deepgram)
+	if err != nil {
+		return fmt.Errorf("failed to create deepgram provider: %w", err)
+	}
+	registry.Register(deepgramProvider)
+	logger.Info("registered provider", zap.String("provider", "deepgram"))
+
 	// Initialize routing engine
 	customRuleLoader := routing.NewCustomRuleLoader(redisClient, logger)
 	routingEngine := routing.NewEngine(customRuleLoader, logger)

@@ -93,6 +93,7 @@ func (s *HeaderSanitizer) stripIrrelevantAuthHeaders(req *http.Request, keepHead
 		"x-api-key",
 		"api-key",
 		"x-auth-token",
+		"xi-api-key",
 	}
 
 	keepHeaderLower := strings.ToLower(keepHeader)
@@ -111,6 +112,7 @@ func (s *HeaderSanitizer) stripAllAuthHeaders(req *http.Request) {
 		"x-api-key",
 		"api-key",
 		"x-auth-token",
+		"xi-api-key",
 	}
 
 	for _, header := range authHeaders {

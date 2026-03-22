@@ -70,9 +70,11 @@ type RedisConfig struct {
 }
 
 type ProxyConfig struct {
-	OpenAI    OpenAIConfig    `mapstructure:"openai"`
-	Anthropic AnthropicConfig `mapstructure:"anthropic"`
-	Nvidia    NvidiaConfig    `mapstructure:"nvidia"`
+	OpenAI     OpenAIConfig     `mapstructure:"openai"`
+	Anthropic  AnthropicConfig  `mapstructure:"anthropic"`
+	Nvidia     NvidiaConfig     `mapstructure:"nvidia"`
+	ElevenLabs ElevenLabsConfig `mapstructure:"elevenlabs"`
+	Deepgram   DeepgramConfig   `mapstructure:"deepgram"`
 }
 
 // NvidiaConfig holds configuration for the NVIDIA NIM provider.
@@ -100,6 +102,24 @@ type AnthropicConfig struct {
 	MaxIdleConns      int           `mapstructure:"max_idle_conns"`
 	MaxConnsPerHost   int           `mapstructure:"max_conns_per_host"`
 	IdleConnTimeout   time.Duration `mapstructure:"idle_conn_timeout"`
+}
+
+// ElevenLabsConfig holds configuration for the ElevenLabs TTS provider
+type ElevenLabsConfig struct {
+	BaseURL         string        `mapstructure:"base_url"`
+	Timeout         TimeoutConfig `mapstructure:"timeout"`
+	MaxIdleConns    int           `mapstructure:"max_idle_conns"`
+	MaxConnsPerHost int           `mapstructure:"max_conns_per_host"`
+	IdleConnTimeout time.Duration `mapstructure:"idle_conn_timeout"`
+}
+
+// DeepgramConfig holds configuration for the Deepgram TTS provider
+type DeepgramConfig struct {
+	BaseURL         string        `mapstructure:"base_url"`
+	Timeout         TimeoutConfig `mapstructure:"timeout"`
+	MaxIdleConns    int           `mapstructure:"max_idle_conns"`
+	MaxConnsPerHost int           `mapstructure:"max_conns_per_host"`
+	IdleConnTimeout time.Duration `mapstructure:"idle_conn_timeout"`
 }
 
 type TimeoutConfig struct {
@@ -250,6 +270,18 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("proxy.anthropic.timeout.body", "ANTHROPIC_TIMEOUT_BODY")
 	v.BindEnv("proxy.anthropic.max_idle_conns", "ANTHROPIC_MAX_IDLE_CONNS")
 	v.BindEnv("proxy.anthropic.max_conns_per_host", "ANTHROPIC_MAX_CONNS_PER_HOST")
+
+	// Proxy - ElevenLabs
+	v.BindEnv("proxy.elevenlabs.base_url", "ELEVENLABS_BASE_URL")
+	v.BindEnv("proxy.elevenlabs.timeout.read", "ELEVENLABS_TIMEOUT_READ")
+	v.BindEnv("proxy.elevenlabs.max_idle_conns", "ELEVENLABS_MAX_IDLE_CONNS")
+	v.BindEnv("proxy.elevenlabs.max_conns_per_host", "ELEVENLABS_MAX_CONNS_PER_HOST")
+
+	// Proxy - Deepgram
+	v.BindEnv("proxy.deepgram.base_url", "DEEPGRAM_BASE_URL")
+	v.BindEnv("proxy.deepgram.timeout.read", "DEEPGRAM_TIMEOUT_READ")
+	v.BindEnv("proxy.deepgram.max_idle_conns", "DEEPGRAM_MAX_IDLE_CONNS")
+	v.BindEnv("proxy.deepgram.max_conns_per_host", "DEEPGRAM_MAX_CONNS_PER_HOST")
 
 	// Rate Limit
 	v.BindEnv("rate_limit.requests_per_second", "RATE_LIMIT_REQUESTS_PER_SECOND")

@@ -380,6 +380,154 @@ func TestTable_GetPricing_BackwardCompatibility(t *testing.T) {
 	}
 }
 
+// --- GetContextWindow tests (Phase 2 ICP) ---
+
+func TestTable_GetContextWindow_ExactMatch(t *testing.T) {
+	table := NewTable()
+	table.AddModel(&ModelPricing{
+		Name:          "gpt-4o",
+		Provider:      "openai",
+		ContextWindow: 128000,
+	})
+
+	got := table.GetContextWindow("openai", "gpt-4o")
+	if got != 128000 {
+		t.Errorf("GetContextWindow(openai, gpt-4o) = %d, want 128000", got)
+	}
+}
+
+func TestTable_GetContextWindow_NormalizedMatch(t *testing.T) {
+	table := NewTable()
+	table.AddModel(&ModelPricing{
+		Name:           "gpt-4o",
+		NormalizedName: "gpt-4o",
+		Provider:       "openai",
+		ContextWindow:  128000,
+	})
+
+	// gpt-4o-2024-11-20 normalizes to gpt-4o
+	got := table.GetContextWindow("openai", "gpt-4o-2024-11-20")
+	if got != 128000 {
+		t.Errorf("GetContextWindow(openai, gpt-4o-2024-11-20) = %d, want 128000", got)
+	}
+}
+
+func TestTable_GetContextWindow_Unknown(t *testing.T) {
+	table := NewTable()
+	got := table.GetContextWindow("openai", "nonexistent")
+	if got != 0 {
+		t.Errorf("GetContextWindow(unknown) = %d, want 0", got)
+	}
+}
+
+func TestTable_GetContextWindow_ZeroContextWindow(t *testing.T) {
+	table := NewTable()
+	table.AddModel(&ModelPricing{
+		Name:          "tts-1",
+		Provider:      "openai_tts",
+		ContextWindow: 0, // TTS has no context window
+	})
+
+	got := table.GetContextWindow("openai_tts", "tts-1")
+	if got != 0 {
+		t.Errorf("GetContextWindow(tts-1) = %d, want 0", got)
+	}
+}
+
+// --- CalculateCharacterCost tests (Phase 2 ICP) ---
+
+func TestTable_CalculateCharacterCost_ExactMatch(t *testing.T) {
+	table := NewTable()
+	table.SetLogger(zap.NewNop())
+	table.AddModel(&ModelPricing{
+		Name:          "tts-1",
+		Provider:      "openai_tts",
+		CharPricePerM: 15000.0,
+	})
+
+	// 1000 characters at rate 15000/M = (1000/1M) * 15000 = $15.0
+	got := table.CalculateCharacterCost("openai_tts", "tts-1", 1000)
+	want := 15.0
+	if !floatEqual(got, want, 0.0001) {
+		t.Errorf("CalculateCharacterCost(tts-1, 1000) = %f, want %f", got, want)
+	}
+}
+
+func TestTable_CalculateCharacterCost_ElevenLabs(t *testing.T) {
+	table := NewTable()
+	table.SetLogger(zap.NewNop())
+	table.AddModel(&ModelPricing{
+		Name:          "eleven_multilingual_v2",
+		Provider:      "elevenlabs",
+		CharPricePerM: 30000.0,
+	})
+
+	got := table.CalculateCharacterCost("elevenlabs", "eleven_multilingual_v2", 2500)
+	want := (2500.0 / 1e6) * 30000.0 // $0.075
+	if !floatEqual(got, want, 0.0001) {
+		t.Errorf("CalculateCharacterCost(elevenlabs) = %f, want %f", got, want)
+	}
+}
+
+func TestTable_CalculateCharacterCost_Deepgram(t *testing.T) {
+	table := NewTable()
+	table.SetLogger(zap.NewNop())
+	table.AddModel(&ModelPricing{
+		Name:          "aura-2",
+		Provider:      "deepgram",
+		CharPricePerM: 22000.0,
+	})
+
+	got := table.CalculateCharacterCost("deepgram", "aura-2", 5000)
+	want := (5000.0 / 1e6) * 22000.0 // $0.11
+	if !floatEqual(got, want, 0.0001) {
+		t.Errorf("CalculateCharacterCost(deepgram) = %f, want %f", got, want)
+	}
+}
+
+func TestTable_CalculateCharacterCost_ZeroChars(t *testing.T) {
+	table := NewTable()
+	table.SetLogger(zap.NewNop())
+	table.AddModel(&ModelPricing{
+		Name:          "tts-1",
+		Provider:      "openai_tts",
+		CharPricePerM: 15000.0,
+	})
+
+	got := table.CalculateCharacterCost("openai_tts", "tts-1", 0)
+	if got != 0 {
+		t.Errorf("CalculateCharacterCost(0 chars) = %f, want 0", got)
+	}
+}
+
+func TestTable_CalculateCharacterCost_UnknownModel(t *testing.T) {
+	table := NewTable()
+	table.SetLogger(zap.NewNop())
+
+	got := table.CalculateCharacterCost("unknown", "unknown-model", 1000)
+	if got != 0 {
+		t.Errorf("CalculateCharacterCost(unknown) = %f, want 0", got)
+	}
+}
+
+func TestTable_CalculateCharacterCost_NoCharPricing(t *testing.T) {
+	table := NewTable()
+	table.SetLogger(zap.NewNop())
+	// Model with token pricing but no character pricing
+	table.AddModel(&ModelPricing{
+		Name:            "gpt-4o",
+		Provider:        "openai",
+		InputPricePerM:  5.0,
+		OutputPricePerM: 15.0,
+		CharPricePerM:   0, // no character pricing
+	})
+
+	got := table.CalculateCharacterCost("openai", "gpt-4o", 1000)
+	if got != 0 {
+		t.Errorf("CalculateCharacterCost(gpt-4o) should be 0 for non-TTS, got %f", got)
+	}
+}
+
 // Helper function for float comparison
 func floatEqual(a, b, epsilon float64) bool {
 	diff := a - b

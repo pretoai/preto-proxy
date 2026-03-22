@@ -113,8 +113,14 @@ func (p *Pipeline) Stop(ctx context.Context) error {
 
 // Log sends a log entry to the pipeline (non-blocking)
 func (p *Pipeline) Log(entry *models.RequestLog) {
-	// Calculate cost
-	if entry.PromptTokens > 0 || entry.CompletionTokens > 0 {
+	// Calculate cost — character-based for TTS, token-based otherwise
+	if entry.InputCharacters > 0 {
+		entry.CostUSD = p.costCalc.CalculateCharacterCost(
+			entry.Provider,
+			entry.ModelRequested,
+			entry.InputCharacters,
+		)
+	} else if entry.PromptTokens > 0 || entry.CompletionTokens > 0 {
 		entry.CostUSD = p.costCalc.CalculateCost(
 			entry.Provider,
 			entry.ModelRequested,
@@ -307,7 +313,10 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			fallback_used,
 			original_provider,
 			fallback_provider,
-			pii_detected_count
+			pii_detected_count,
+			input_characters,
+			agent_run_id,
+			context_utilization_pct
 		)
 	`)
 
@@ -378,6 +387,9 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			entry.OriginalProvider,
 			entry.FallbackProvider,
 			uint16(entry.PIIDetectedCount),
+			uint32(entry.InputCharacters),
+			entry.AgentRunID,
+			entry.ContextUtilizationPct,
 		)
 
 		if err != nil {

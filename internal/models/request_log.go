@@ -73,5 +73,14 @@ type RequestLog struct {
 	// PII
 	PIIDetectedCount int
 
+	// Phase 2: TTS character billing
+	InputCharacters int
+
+	// Phase 2: Agent run tracking
+	AgentRunID string
+
+	// Phase 2: Context window utilization
+	ContextUtilizationPct float32
+
 	CreatedAt time.Time
 }

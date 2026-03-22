@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -378,6 +379,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Header:     resp.Header,
 		}
 
+		// Gate JSON parsing on Content-Type — TTS returns binary audio
+		var metadataRespBody []byte
+		contentType := resp.Header.Get("Content-Type")
+		if strings.HasPrefix(contentType, "application/json") || contentType == "" {
+			metadataRespBody = respBody
+		} else {
+			metadataRespBody = []byte("{}") // binary response, skip JSON parsing
+		}
+
 		// Extract metadata using provider interface
 		// Create adapter to convert proxy.Provider to logging.Provider
 		adapter := &providerAdapter{provider: provider}
@@ -385,7 +395,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			r,
 			mockResp,
 			reqBody,
-			respBody,
+			metadataRespBody,
 			adapter,
 			workspaceCtx,
 			requestUUID,
@@ -403,6 +413,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// Enrich with PII detection count
 			if maskMapping != nil {
 				metadata.PIIDetectedCount = len(maskMapping.Entries)
+			}
+
+			// Phase 2: Character billing for TTS providers
+			if charProvider, ok := provider.(CharacterBillingProvider); ok {
+				if charProvider.IsCharacterBased(r.URL.Path) {
+					metadata.InputCharacters = charProvider.ExtractCharacterCount(reqBody)
+				}
+			}
+
+			// Phase 2: Context window utilization
+			if h.pricingTable != nil && metadata.PromptTokens > 0 {
+				contextWindow := h.pricingTable.GetContextWindow(provider.Name(), metadata.ModelUsed)
+				if contextWindow > 0 {
+					totalTokens := metadata.PromptTokens + metadata.CompletionTokens
+					metadata.ContextUtilizationPct = float32(totalTokens) / float32(contextWindow) * 100
+				}
 			}
 
 			// Create log entry and send to pipeline
