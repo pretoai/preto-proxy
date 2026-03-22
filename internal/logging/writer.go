@@ -100,6 +100,15 @@ func CreateLogEntry(metadata *RequestMetadata) *models.RequestLog {
 		UserAgent:         metadata.UserAgent,
 		PromptText:        metadata.PromptText,
 		CompletionText:    metadata.CompletionText,
+		RoutingApplied:    metadata.RoutingApplied,
+		RoutingAction:     metadata.RoutingAction,
+		RoutingReason:     metadata.RoutingReason,
+		RoutingConfidence: metadata.RoutingConfidence,
+		CacheHit:          metadata.CacheHit,
+		FallbackUsed:      metadata.FallbackUsed,
+		OriginalProvider:  metadata.OriginalProvider,
+		FallbackProvider:  metadata.FallbackProvider,
+		PIIDetectedCount:  metadata.PIIDetectedCount,
 		CreatedAt:         metadata.ResponseTimestamp,
 	}
 }

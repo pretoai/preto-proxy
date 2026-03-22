@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/preto-ai/preto-proxy/internal/guardrails"
 	"github.com/preto-ai/preto-proxy/internal/logging"
 	"github.com/preto-ai/preto-proxy/internal/models"
+	"github.com/preto-ai/preto-proxy/internal/routing"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
 )
@@ -27,6 +29,8 @@ func (h *Handler) HandleStreaming(
 	startTime time.Time,
 	shouldLog bool,
 	estimatedCostUSD float64,
+	routingDecision routing.RoutingDecision,
+	maskMapping *guardrails.MaskMapping,
 ) {
 	requestUUID, _ := uuid.Parse(requestID)
 
@@ -223,6 +227,17 @@ func (h *Handler) HandleStreaming(
 			startTime,
 			ttfbMs,
 		)
+
+		// Enrich metadata with routing decision
+		metadata.RoutingApplied = routingDecision.Applied
+		metadata.RoutingAction = routingDecision.Action
+		metadata.RoutingReason = routingDecision.Reason
+		metadata.RoutingConfidence = routingDecision.Confidence
+
+		// Enrich with PII detection count
+		if maskMapping != nil {
+			metadata.PIIDetectedCount = len(maskMapping.Entries)
+		}
 
 		logEntry := logging.CreateLogEntry(metadata)
 		h.pipeline.Log(logEntry)

@@ -35,15 +35,22 @@ echo ""
 echo "Creating database 'preto' if it doesn't exist..."
 $CLICKHOUSE_CMD --query "CREATE DATABASE IF NOT EXISTS preto"
 
-# Run migrations
+# Run migrations from both preto-proxy and preto-api directories, sorted by filename
 echo ""
 echo "Running migrations..."
-for migration in migrations/clickhouse/*.sql; do
-    if [ -f "$migration" ]; then
-        echo "  - Applying $(basename $migration)..."
-        $CLICKHOUSE_CMD --database=preto --multiquery < "$migration"
-    fi
-done
+
+SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+API_DIR="$SCRIPT_DIR/../preto-api"
+
+# Gather all migration .sql files, sort by basename (001_ < 002_ < ... < 007_)
+find "$SCRIPT_DIR/migrations/clickhouse" "$API_DIR/migrations/clickhouse" \
+    -name '*.sql' 2>/dev/null \
+  | while read -r f; do echo "$(basename "$f") $f"; done \
+  | sort \
+  | while read -r _base path; do
+        echo "  - Applying $(basename "$path")..."
+        $CLICKHOUSE_CMD --database=preto --multiquery < "$path"
+    done
 
 echo ""
 echo "✅ Migrations complete"

@@ -58,6 +58,23 @@ type RequestMetadata struct {
 	UserAgent         string
 	PromptText        string
 	CompletionText    string
+
+	// Routing
+	RoutingApplied    bool
+	RoutingAction     string
+	RoutingReason     string
+	RoutingConfidence float64
+
+	// Cache
+	CacheHit bool
+
+	// Fallback
+	FallbackUsed     bool
+	OriginalProvider string
+	FallbackProvider string
+
+	// PII
+	PIIDetectedCount int
 }
 
 // ExtractMetadata extracts metadata from request and response using provider interface

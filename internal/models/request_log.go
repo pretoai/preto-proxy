@@ -56,5 +56,22 @@ type RequestLog struct {
 	PromptText     string
 	CompletionText string
 
+	// Routing
+	RoutingApplied    bool
+	RoutingAction     string  // "routed", "simulated", "skipped_confidence", "skipped_no_match", "skipped_dry_run"
+	RoutingReason     string
+	RoutingConfidence float64
+
+	// Cache
+	CacheHit bool
+
+	// Fallback
+	FallbackUsed     bool
+	OriginalProvider string
+	FallbackProvider string
+
+	// PII
+	PIIDetectedCount int
+
 	CreatedAt time.Time
 }

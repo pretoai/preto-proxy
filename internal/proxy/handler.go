@@ -164,6 +164,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Auto-routing: reroute to a cheaper model if workspace routing config allows.
 	// Routing is applied before budget estimation so cost uses the routed model's pricing.
+	var routingDecision routing.RoutingDecision
 	if h.routingEngine != nil && workspaceCtx.RoutingEnabled {
 		cfg := &routing.RoutingConfig{
 			Enabled:             true,
@@ -172,18 +173,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			EnabledAt:           workspaceCtx.RoutingEnabledAt,
 			ConfidenceThreshold: workspaceCtx.RoutingConfidenceThreshold,
 		}
-		decision := h.routingEngine.Route(r.Context(), fmt.Sprintf("%d", workspaceCtx.WorkspaceID), cfg, modelName, reqBody)
-		if decision.Applied {
-			if routed, err := routing.InjectRoutedModel(reqBody, decision.TargetModel); err == nil {
+		routingDecision = h.routingEngine.Route(r.Context(), fmt.Sprintf("%d", workspaceCtx.WorkspaceID), cfg, modelName, reqBody)
+		if routingDecision.Applied {
+			if routed, err := routing.InjectRoutedModel(reqBody, routingDecision.TargetModel); err == nil {
 				reqBody = routed
-				modelName = decision.TargetModel
+				modelName = routingDecision.TargetModel
 			}
 		}
 		h.logger.Debug("routing decision",
 			zap.String("request_id", requestID),
-			zap.String("action", decision.Action),
-			zap.String("target_model", decision.TargetModel),
-			zap.Float64("confidence", decision.Confidence),
+			zap.String("action", routingDecision.Action),
+			zap.String("target_model", routingDecision.TargetModel),
+			zap.Float64("confidence", routingDecision.Confidence),
 		)
 	}
 
@@ -218,7 +219,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Check if this is a streaming request (body already read above)
 	if provider.ShouldStream(reqBody) {
 		// Route to streaming handler (pass estimatedCostUSD for budget settlement)
-		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog, estimatedCostUSD)
+		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog, estimatedCostUSD, routingDecision, maskMapping)
 		return
 	}
 
@@ -393,6 +394,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			h.logger.Warn("failed to extract metadata", zap.Error(err))
 		} else {
+			// Enrich metadata with routing decision
+			metadata.RoutingApplied = routingDecision.Applied
+			metadata.RoutingAction = routingDecision.Action
+			metadata.RoutingReason = routingDecision.Reason
+			metadata.RoutingConfidence = routingDecision.Confidence
+
+			// Enrich with PII detection count
+			if maskMapping != nil {
+				metadata.PIIDetectedCount = len(maskMapping.Entries)
+			}
+
 			// Create log entry and send to pipeline
 			logEntry := logging.CreateLogEntry(metadata)
 			h.pipeline.Log(logEntry)

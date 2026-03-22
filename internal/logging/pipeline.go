@@ -296,7 +296,18 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			ttfb_ms,
 			error_message,
 			prompt_hash,
-			is_streaming
+			is_streaming,
+			model_requested,
+			model_routed,
+			routing_applied,
+			routing_action,
+			routing_reason,
+			routing_confidence,
+			cache_hit,
+			fallback_used,
+			original_provider,
+			fallback_provider,
+			pii_detected_count
 		)
 	`)
 
@@ -328,6 +339,12 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			httpStatus = 500
 		}
 
+		// Determine model_routed: if routing was applied, the routed model is ModelUsed
+		modelRouted := ""
+		if entry.RoutingApplied {
+			modelRouted = entry.ModelUsed
+		}
+
 		err := stmt.Append(
 			entry.RequestID.String(),
 			uint32(entry.WorkspaceID),
@@ -350,6 +367,17 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			entry.ErrorMessage,
 			entry.PromptHash,
 			entry.IsStreaming,
+			entry.ModelRequested,
+			modelRouted,
+			entry.RoutingApplied,
+			entry.RoutingAction,
+			entry.RoutingReason,
+			float32(entry.RoutingConfidence),
+			entry.CacheHit,
+			entry.FallbackUsed,
+			entry.OriginalProvider,
+			entry.FallbackProvider,
+			uint16(entry.PIIDetectedCount),
 		)
 
 		if err != nil {
