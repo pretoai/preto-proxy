@@ -7,6 +7,8 @@ pipeline {
     ECR_REPO     = 'preto-proxy'
     ECS_CLUSTER  = 'preto-prod-cluster'
     IMAGE_TAG    = "${BUILD_NUMBER}"
+    SERVICE_NAME = 'preto-proxy'
+    SLACK_CHANNEL = '#jenkins-build'
   }
 
   options {
@@ -17,6 +19,20 @@ pipeline {
   }
 
   stages {
+    stage('Notify Start') {
+      steps {
+        slackSend(
+          channel: env.SLACK_CHANNEL,
+          color: '#439FE0',
+          message: ":rocket: *Build Started* — `${SERVICE_NAME}` #${BUILD_NUMBER}\n" +
+                   ">*Triggered by:* ${currentBuild.getBuildCauses()[0].shortDescription}\n" +
+                   ">*Branch:* ${env.GIT_BRANCH ?: 'N/A'}\n" +
+                   ">*When:* ${new Date().format('yyyy-MM-dd HH:mm:ss z')}\n" +
+                   ">*Build:* <${BUILD_URL}|View in Jenkins>"
+        )
+      }
+    }
+
     stage('Lint') {
 
       steps {
@@ -83,10 +99,29 @@ pipeline {
 
   post {
     success {
-      echo "preto-proxy build #${BUILD_NUMBER} deployed successfully."
+      slackSend(
+        channel: env.SLACK_CHANNEL,
+        color: 'good',
+        message: ":white_check_mark: *Build Succeeded* — `${SERVICE_NAME}` #${BUILD_NUMBER}\n" +
+                 ">*Triggered by:* ${currentBuild.getBuildCauses()[0].shortDescription}\n" +
+                 ">*Branch:* ${env.GIT_BRANCH ?: 'N/A'}\n" +
+                 ">*Duration:* ${currentBuild.durationString.replace(' and counting', '')}\n" +
+                 ">*When:* ${new Date().format('yyyy-MM-dd HH:mm:ss z')}\n" +
+                 ">*Build:* <${BUILD_URL}|View in Jenkins>"
+      )
     }
     failure {
-      echo "Build #${BUILD_NUMBER} failed. Check logs: ${BUILD_URL}console"
+      slackSend(
+        channel: env.SLACK_CHANNEL,
+        color: 'danger',
+        message: ":x: *Build Failed* — `${SERVICE_NAME}` #${BUILD_NUMBER}\n" +
+                 ">*Triggered by:* ${currentBuild.getBuildCauses()[0].shortDescription}\n" +
+                 ">*Failed stage:* ${env.STAGE_NAME}\n" +
+                 ">*Branch:* ${env.GIT_BRANCH ?: 'N/A'}\n" +
+                 ">*Duration:* ${currentBuild.durationString.replace(' and counting', '')}\n" +
+                 ">*When:* ${new Date().format('yyyy-MM-dd HH:mm:ss z')}\n" +
+                 ">*Build:* <${BUILD_URL}console|View Console Log>"
+      )
     }
     cleanup {
       sh 'docker image prune -f --filter "until=24h" || true'
