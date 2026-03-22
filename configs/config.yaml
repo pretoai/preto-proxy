@@ -4,7 +4,7 @@ server:
   env: production
   log_level: info
   shutdown_timeout: 30s
-  sentry_dsn: ""
+  sentry_dsn: "https://d414696d1c65daf8d30793976a2eeaef@o4511081174466560.ingest.us.sentry.io/4511084359843840"
 
 postgres:
   host: localhost
