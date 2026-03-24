@@ -91,6 +91,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// WebSocket upgrade detection: route real-time streaming connections (e.g. Deepgram live)
+	// directly to the bidirectional WebSocket proxy before any HTTP-specific processing.
+	if isWebSocketUpgrade(r) {
+		h.handleWebSocketProxy(w, r, provider)
+		return
+	}
+
 	// Check plan limits (never blocks, just controls logging)
 	shouldLog := h.planLimits.CheckPlanLimit(r.Context(), workspaceCtx)
 
