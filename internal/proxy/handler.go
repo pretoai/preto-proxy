@@ -206,14 +206,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.logger.Error("budget reservation failed", zap.Error(err))
 			// fail open - continue
 		} else if budgetResult.Exceeded && budgetMode == planlimits.BudgetModeHard {
+			// Hard block at cap + 10% grace buffer
 			w.Header().Set("X-Preto-Budget-Status", "exceeded")
 			http.Error(w, `{"error":{"code":"budget_exceeded","message":"Monthly cost limit reached"}}`, http.StatusTooManyRequests)
 			return
 		} else if budgetResult.Exceeded {
+			// Soft mode: spend > cap * 1.1 — allow but disable logging
 			w.Header().Set("X-Preto-Budget-Status", "soft_cap_exceeded")
 			shouldLog = false
 		} else {
-			w.Header().Set("X-Preto-Budget-Status", "ok")
+			// Pass through detailed status for client observability:
+			// "grace" (100–110% of cap), "approaching" (90–100%), "ok" (<90%)
+			w.Header().Set("X-Preto-Budget-Status", budgetResult.Status)
 		}
 	}
 

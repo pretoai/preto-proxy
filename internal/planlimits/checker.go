@@ -28,10 +28,21 @@ type BudgetCheckResult struct {
 	Mode     BudgetMode
 	SpendUSD float64
 	LimitUSD float64
+	// Status is the detailed budget status:
+	//   "ok"           — spend < 90% of cap
+	//   "approaching"  — spend between 90–100% of cap
+	//   "grace"        — spend between 100–110% of cap (grace buffer, allowed)
+	//   "exceeded"     — spend > 110% of cap (hard block in hard mode)
+	Status string
 }
 
-// Lua script for atomic check-and-reserve: increments spend and returns new value + whether it exceeds limit
-// This eliminates the TOCTOU race between reading current spend and incrementing
+// Lua script for atomic check-and-reserve: increments spend and returns new value + detailed status.
+// This eliminates the TOCTOU race between reading current spend and incrementing.
+// Status tiers:
+//   "exceeded"   — new_val > limit * 1.1  (hard block threshold; 10% grace buffer above cap)
+//   "grace"      — new_val > limit         (inside the 10% grace buffer; allow with warning)
+//   "approaching"— new_val >= limit * 0.9  (within 10% of cap; allow with warning)
+//   "ok"         — below 90% of cap
 var reserveBudgetScript = `
 local key = KEYS[1]
 local amount = tonumber(ARGV[1])
@@ -43,10 +54,14 @@ local new_val = current + amount
 redis.call('SET', key, tostring(new_val))
 redis.call('EXPIRE', key, 7776000)
 
-if new_val > limit then
-    return {1, tostring(new_val)}
+if new_val > limit * 1.1 then
+    return {1, tostring(new_val), "exceeded"}
+elseif new_val > limit then
+    return {0, tostring(new_val), "grace"}
+elseif new_val >= limit * 0.9 then
+    return {0, tostring(new_val), "approaching"}
 else
-    return {0, tostring(new_val)}
+    return {0, tostring(new_val), "ok"}
 end
 `
 
@@ -133,15 +148,16 @@ func (c *Checker) ReserveBudget(ctx context.Context, workspaceID string, mode Bu
 		return BudgetCheckResult{Exceeded: false}, nil
 	}
 
-	// Parse Lua script result
+	// Parse Lua script result: {exceeded_int, spend_str, status_str}
 	vals, ok := result.([]interface{})
-	if !ok || len(vals) < 2 {
+	if !ok || len(vals) < 3 {
 		c.logger.Error("unexpected Lua script result", zap.Any("result", result))
-		return BudgetCheckResult{Exceeded: false}, nil
+		return BudgetCheckResult{Exceeded: false, Status: "ok"}, nil
 	}
 
 	exceeded := vals[0].(int64) == 1
 	spendStr, _ := vals[1].(string)
+	status, _ := vals[2].(string)
 	var spendUSD float64
 	fmt.Sscanf(spendStr, "%f", &spendUSD)
 
@@ -150,6 +166,7 @@ func (c *Checker) ReserveBudget(ctx context.Context, workspaceID string, mode Bu
 		Mode:     mode,
 		SpendUSD: spendUSD,
 		LimitUSD: limitUSD,
+		Status:   status,
 	}, nil
 }
 
