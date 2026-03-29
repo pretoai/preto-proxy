@@ -54,8 +54,12 @@ func run() error {
 
 	// Initialize Sentry
 	{
+		dsn := cfg.Server.SentryDSN
+		if dsn == "" {
+			dsn = "https://d414696d1c65daf8d30793976a2eeaef@o4511081174466560.ingest.us.sentry.io/4511084359843840"
+		}
 		err := sentry.Init(sentry.ClientOptions{
-			Dsn:              "https://d414696d1c65daf8d30793976a2eeaef@o4511081174466560.ingest.us.sentry.io/4511084359843840",
+			Dsn:              dsn,
 			Environment:      cfg.Server.Env,
 			Release:          "preto-proxy@0.1.0",
 			TracesSampleRate: 0.1,

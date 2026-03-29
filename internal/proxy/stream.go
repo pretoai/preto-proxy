@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/google/uuid"
 	"github.com/preto-ai/preto-proxy/internal/guardrails"
 	"github.com/preto-ai/preto-proxy/internal/logging"
@@ -113,6 +114,14 @@ func (h *Handler) HandleStreaming(
 	resp, err := doWithRetry(provider.HTTPClient(), upstreamReq, modifiedBody, h.logger)
 	if err != nil {
 		h.logger.Error("streaming request failed", zap.Error(err))
+		if hub := sentry.GetHubFromContext(r.Context()); hub != nil {
+			hub.WithScope(func(scope *sentry.Scope) {
+				scope.SetTag("provider", provider.Name())
+				scope.SetTag("request_id", requestID)
+				scope.SetExtra("target_url", targetURL.String())
+				hub.CaptureException(err)
+			})
+		}
 		// Release budget reservation on upstream failure
 		if estimatedCostUSD > 0 && h.planLimits != nil {
 			wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)

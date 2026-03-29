@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"runtime/debug"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/preto-ai/preto-proxy/internal/models"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
@@ -22,6 +23,20 @@ func Recoverer(logger *zap.Logger) func(next http.Handler) http.Handler {
 						zap.String("path", r.URL.Path),
 						zap.String("method", r.Method),
 					)
+
+					// Report panic to Sentry with request context
+					if hub := sentry.GetHubFromContext(r.Context()); hub != nil {
+						hub.WithScope(func(scope *sentry.Scope) {
+							scope.SetTag("path", r.URL.Path)
+							scope.SetTag("method", r.Method)
+							scope.SetLevel(sentry.LevelFatal)
+							if e, ok := rvr.(error); ok {
+								hub.CaptureException(e)
+							} else {
+								hub.CaptureMessage(fmt.Sprintf("panic: %v", rvr))
+							}
+						})
+					}
 
 					err := models.NewAPIError(
 						"internal_server_error",

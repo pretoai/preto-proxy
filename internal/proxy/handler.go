@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/preto-ai/preto-proxy/internal/cache"
@@ -296,6 +297,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			zap.String("provider", provider.Name()),
 			zap.String("target_url", targetURL.String()),
 		)
+		if hub := sentry.GetHubFromContext(r.Context()); hub != nil {
+			hub.WithScope(func(scope *sentry.Scope) {
+				scope.SetTag("provider", provider.Name())
+				scope.SetTag("request_id", requestID)
+				scope.SetExtra("target_url", targetURL.String())
+				hub.CaptureException(err)
+			})
+		}
 		// Release budget reservation on upstream failure
 		if estimatedCostUSD > 0 {
 			wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
