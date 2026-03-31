@@ -27,6 +27,11 @@ type Metrics struct {
 
 	// Gap 10: Provider mismatch detection
 	ProviderMismatchTotal  *prometheus.CounterVec
+
+	// Pricing registry shadow-mode discrepancy tracking
+	// Measures abs(legacy - registry) / legacy per provider+model.
+	// Target: p99 < 0.01 before Phase D cutover.
+	PricingShadowDiscrepancyRatio *prometheus.HistogramVec
 }
 
 // NewMetrics creates and registers all metrics
@@ -143,6 +148,16 @@ func NewMetrics() *Metrics {
 				Help: "Total number of provider mismatch detections (model requested vs provider used)",
 			},
 			[]string{"url_provider", "model_provider", "model"},
+		),
+
+		// Pricing registry shadow discrepancy ratio
+		PricingShadowDiscrepancyRatio: promauto.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "proxy_pricing_shadow_discrepancy_ratio",
+				Help:    "Absolute ratio of cost discrepancy between legacy YAML and HTTP registry pricing (|legacy-registry|/legacy). Used to validate registry accuracy before Phase D cutover.",
+				Buckets: []float64{0.001, 0.005, 0.01, 0.02, 0.05, 0.10, 0.25, 0.50, 1.0},
+			},
+			[]string{"provider", "model"},
 		),
 	}
 }

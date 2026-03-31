@@ -21,6 +21,26 @@ type Config struct {
 	Logging        LoggingConfig        `mapstructure:"logging"`
 	CircuitBreaker CircuitBreakerConfig `mapstructure:"circuit_breaker"`
 	Encryption     EncryptionConfig     `mapstructure:"encryption"`
+	Pricing        PricingConfig        `mapstructure:"pricing"`
+}
+
+// PricingConfig controls how the proxy fetches the dynamic pricing registry.
+type PricingConfig struct {
+	// RegistryEndpoint is the URL of the internal pricing registry served by preto-api.
+	// Example: "http://preto-api-internal/internal/pricing-registry"
+	RegistryEndpoint string `mapstructure:"registry_endpoint"`
+
+	// RefreshInterval controls how often the background goroutine re-fetches.
+	// Default: 5m
+	RefreshInterval time.Duration `mapstructure:"refresh_interval"`
+
+	// HTTPTimeout is the per-request HTTP timeout for registry fetches.
+	// Default: 10s
+	HTTPTimeout time.Duration `mapstructure:"http_timeout"`
+
+	// FallbackToYAML keeps the legacy YAML table loaded alongside the registry.
+	// Set to true during Phase C (shadow mode). Set to false for Phase D cutover.
+	FallbackToYAML bool `mapstructure:"fallback_to_yaml"`
 }
 
 type ServerConfig struct {
@@ -298,6 +318,12 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("circuit_breaker.timeout", "CIRCUIT_BREAKER_TIMEOUT")
 	v.BindEnv("circuit_breaker.max_requests", "CIRCUIT_BREAKER_MAX_REQUESTS")
 	v.BindEnv("circuit_breaker.interval", "CIRCUIT_BREAKER_INTERVAL")
+
+	// Pricing registry
+	v.BindEnv("pricing.registry_endpoint", "PRICING_REGISTRY_ENDPOINT")
+	v.BindEnv("pricing.refresh_interval", "PRICING_REFRESH_INTERVAL")
+	v.BindEnv("pricing.http_timeout", "PRICING_HTTP_TIMEOUT")
+	v.BindEnv("pricing.fallback_to_yaml", "PRICING_FALLBACK_TO_YAML")
 
 	// Full connection URLs (shared with Python API)
 	v.BindEnv("postgres.url", "DATABASE_URL")

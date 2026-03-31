@@ -92,3 +92,12 @@ circuit_breaker:
 
 encryption:
   key: ""  # Set via environment variable
+
+# Dynamic pricing registry — served by preto-api, consumed by preto-proxy.
+# Phase C (shadow mode): fallback_to_yaml=true keeps the YAML table active.
+# Phase D (cutover): set fallback_to_yaml=false to use registry exclusively.
+pricing:
+  registry_endpoint: "http://localhost:8000/internal/pricing-registry"
+  refresh_interval: 5m
+  http_timeout: 10s
+  fallback_to_yaml: true  # Phase C: YAML is authoritative; registry runs in shadow

@@ -36,7 +36,7 @@ func NewPipeline(
 	cbCfg config.CircuitBreakerConfig,
 	chClient *clickhouse.Client,
 	redisClient *redis.Client,
-	pricingTable *pricing.Table,
+	pricingTable pricing.CostCalculatorBackend,
 	logger *zap.Logger,
 ) *Pipeline {
 	logChan := make(chan *models.RequestLog, cfg.ChannelSize)

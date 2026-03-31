@@ -7,7 +7,8 @@ import (
 // EstimateCost estimates the cost of a request before forwarding.
 // Used for budget reservation to prevent race conditions.
 // Returns estimated cost in USD (not cents).
-func EstimateCost(provider, model string, bodyBytes []byte, table *Table) float64 {
+// table accepts any CostCalculatorBackend: *Table, *PricingTable, or *ShadowCalculator.
+func EstimateCost(provider, model string, bodyBytes []byte, table CostCalculatorBackend) float64 {
 	// Estimate input tokens: ~4 bytes per token
 	estimatedInputTokens := len(bodyBytes) / 4
 	if estimatedInputTokens < 10 {

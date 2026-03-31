@@ -7,12 +7,14 @@ import (
 
 // CostCalculator calculates costs for LLM API requests
 type CostCalculator struct {
-	pricingTable *pricing.Table
+	pricingTable pricing.CostCalculatorBackend
 	logger       *zap.Logger
 }
 
-// NewCostCalculator creates a new cost calculator
-func NewCostCalculator(pricingTable *pricing.Table, logger *zap.Logger) *CostCalculator {
+// NewCostCalculator creates a new cost calculator.
+// pricingTable may be a *pricing.Table (YAML legacy), *pricing.PricingTable (HTTP registry),
+// or *pricing.ShadowCalculator (Phase C shadow mode).
+func NewCostCalculator(pricingTable pricing.CostCalculatorBackend, logger *zap.Logger) *CostCalculator {
 	return &CostCalculator{
 		pricingTable: pricingTable,
 		logger:       logger,

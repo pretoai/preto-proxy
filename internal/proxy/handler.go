@@ -35,7 +35,7 @@ type Handler struct {
 	planLimits       *planlimits.Checker
 	metrics          *observability.Metrics
 	mismatchDetector *ProviderMismatchDetector
-	pricingTable     *pricing.Table
+	pricingTable     pricing.CostCalculatorBackend
 	routingEngine    *routing.Engine
 	cache            cache.Cache
 	masker           *guardrails.Masker
@@ -47,7 +47,7 @@ func NewHandler(
 	pipeline *logging.Pipeline,
 	planLimits *planlimits.Checker,
 	metrics *observability.Metrics,
-	pricingTable *pricing.Table,
+	pricingTable pricing.CostCalculatorBackend,
 	routingEngine *routing.Engine,
 	logger *zap.Logger,
 ) *Handler {

@@ -127,13 +127,48 @@ func run() error {
 	// Initialize plan limits checker
 	planLimitsChecker := planlimits.NewChecker(redisClient, logger)
 
-	// Load pricing table
-	pricingTable, err := pricing.LoadFromFile("configs/pricing.yaml")
+	// Load YAML pricing table (legacy — authoritative during Phase C shadow mode)
+	yamlPricingTable, err := pricing.LoadFromFile("configs/pricing.yaml")
 	if err != nil {
 		return fmt.Errorf("failed to load pricing: %w", err)
 	}
-	pricingTable.SetMetrics(metrics)
-	logger.Info("pricing table loaded")
+	yamlPricingTable.SetMetrics(metrics)
+	logger.Info("pricing table loaded from YAML (legacy)")
+
+	// Initialize HTTP-backed pricing registry (new — shadow during Phase C)
+	registryTable := pricing.NewPricingTable(logger, metrics)
+	registryLoader := pricing.NewRegistryLoader(
+		pricing.RegistryLoaderConfig{
+			Endpoint:        cfg.Pricing.RegistryEndpoint,
+			RefreshInterval: cfg.Pricing.RefreshInterval,
+			HTTPTimeout:     cfg.Pricing.HTTPTimeout,
+		},
+		registryTable,
+		logger,
+	)
+
+	// Start the registry loader. Non-fatal: if the API is unreachable at boot
+	// the proxy falls back to the YAML table transparently.
+	if err := registryLoader.Start(ctx); err != nil {
+		logger.Warn("pricing registry unavailable at startup, using YAML fallback",
+			zap.Error(err),
+		)
+	} else {
+		logger.Info("pricing registry loaded from HTTP endpoint",
+			zap.String("endpoint", cfg.Pricing.RegistryEndpoint),
+		)
+	}
+
+	// Phase C shadow mode: YAML is authoritative; registry runs in parallel.
+	// To switch to Phase D (registry-only), set cfg.Pricing.FallbackToYAML = false.
+	var activePricingTable pricing.CostCalculatorBackend
+	if cfg.Pricing.FallbackToYAML {
+		activePricingTable = pricing.NewShadowCalculator(yamlPricingTable, registryTable, metrics, logger)
+		logger.Info("pricing: shadow mode active (YAML authoritative, registry in shadow)")
+	} else {
+		activePricingTable = registryTable
+		logger.Info("pricing: registry mode active (HTTP registry authoritative)")
+	}
 
 	// Initialize async logging pipeline
 	loggingPipeline := logging.NewPipeline(
@@ -141,7 +176,7 @@ func run() error {
 		cfg.CircuitBreaker,
 		chClient,
 		redisClient,
-		pricingTable,
+		activePricingTable,
 		logger,
 	)
 	loggingPipeline.Start()
@@ -199,7 +234,7 @@ func run() error {
 	logger.Info("routing engine initialized")
 
 	// Initialize proxy handler with registry
-	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, pricingTable, routingEngine, logger)
+	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, activePricingTable, routingEngine, logger)
 
 	// Create router with all dependencies
 	router := server.NewRouter(&server.RouterDeps{
@@ -262,6 +297,9 @@ func run() error {
 	if err := loggingPipeline.Stop(shutdownCtx); err != nil {
 		logger.Error("pipeline shutdown failed", zap.Error(err))
 	}
+
+	// Stop pricing registry background refresh
+	registryLoader.Stop()
 
 	logger.Info("shutdown complete")
 	return nil
