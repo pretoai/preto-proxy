@@ -27,17 +27,17 @@ func TestAnthropicProvider_RewritePath(t *testing.T) {
 		{
 			name:     "rewrites messages endpoint",
 			input:    "/v1/anthropic/messages",
-			expected: "/messages",
+			expected: "/v1/messages",
 		},
 		{
 			name:     "rewrites complete endpoint",
 			input:    "/v1/anthropic/complete",
-			expected: "/complete",
+			expected: "/v1/complete",
 		},
 		{
 			name:     "handles nested paths",
 			input:    "/v1/anthropic/messages/stream",
-			expected: "/messages/stream",
+			expected: "/v1/messages/stream",
 		},
 	}
 

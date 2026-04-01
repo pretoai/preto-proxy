@@ -70,7 +70,7 @@ func (p *AnthropicProvider) HTTPClient() *http.Client {
 // Input:  "/v1/anthropic/messages"
 // Output: "/v1/messages"
 func (p *AnthropicProvider) RewritePath(proxyPath string) string {
-	return strings.TrimPrefix(proxyPath, "/v1/anthropic")
+	return "/v1" + strings.TrimPrefix(proxyPath, "/v1/anthropic")
 }
 
 // AuthHeaderName returns the auth header name for Anthropic
