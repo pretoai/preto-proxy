@@ -22,17 +22,17 @@ func TestOpenAIProvider_RewritePath(t *testing.T) {
 		{
 			name:         "rewrites chat completions",
 			inputPath:    "/v1/openai/chat/completions",
-			expectedPath: "/chat/completions",
+			expectedPath: "/v1/chat/completions",
 		},
 		{
 			name:         "rewrites embeddings",
 			inputPath:    "/v1/openai/embeddings",
-			expectedPath: "/embeddings",
+			expectedPath: "/v1/embeddings",
 		},
 		{
 			name:         "rewrites models endpoint",
 			inputPath:    "/v1/openai/models",
-			expectedPath: "/models",
+			expectedPath: "/v1/models",
 		},
 	}
 

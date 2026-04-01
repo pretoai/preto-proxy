@@ -67,7 +67,7 @@ func (p *OpenAIProvider) HTTPClient() *http.Client {
 // Input:  "/v1/openai/chat/completions"
 // Output: "/v1/chat/completions"
 func (p *OpenAIProvider) RewritePath(proxyPath string) string {
-	return strings.TrimPrefix(proxyPath, "/v1/openai")
+	return "/v1" + strings.TrimPrefix(proxyPath, "/v1/openai")
 }
 
 // AuthHeaderName returns the auth header name for OpenAI
