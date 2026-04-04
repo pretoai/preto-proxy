@@ -32,6 +32,12 @@ type Metrics struct {
 	// Measures abs(legacy - registry) / legacy per provider+model.
 	// Target: p99 < 0.01 before Phase D cutover.
 	PricingShadowDiscrepancyRatio *prometheus.HistogramVec
+
+	// PII masking metrics (Phase 3.1)
+	PIIEntitiesDetectedTotal *prometheus.CounterVec   // per entity_type + masking_action
+	PIIMaskingDuration       *prometheus.HistogramVec // latency of ScanAndMask calls, by template
+	PIIOCRDuration           *prometheus.HistogramVec // latency of ExtractAndMask calls
+	PIICircuitBreakerState   *prometheus.GaugeVec     // 0=closed, 1=half-open, 2=open
 }
 
 // NewMetrics creates and registers all metrics
@@ -148,6 +154,41 @@ func NewMetrics() *Metrics {
 				Help: "Total number of provider mismatch detections (model requested vs provider used)",
 			},
 			[]string{"url_provider", "model_provider", "model"},
+		),
+
+		// PII masking metrics (Phase 3.1)
+		PIIEntitiesDetectedTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "proxy_pii_entities_detected_total",
+				Help: "Total number of PII entities detected (one per entity per request)",
+			},
+			[]string{"workspace_id", "entity_type", "masking_action"},
+		),
+
+		PIIMaskingDuration: promauto.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "proxy_pii_masking_duration_seconds",
+				Help:    "Round-trip latency of PIIClient.ScanAndMask calls",
+				Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0},
+			},
+			[]string{"template"}, // "observe" or "enforce"
+		),
+
+		PIIOCRDuration: promauto.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "proxy_pii_ocr_duration_seconds",
+				Help:    "Round-trip latency of PIIClient.ExtractAndMask calls",
+				Buckets: []float64{0.1, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 30.0},
+			},
+			[]string{"result"}, // "success" or "failure"
+		),
+
+		PIICircuitBreakerState: promauto.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "proxy_pii_circuit_breaker_state",
+				Help: "PII service circuit breaker state: 0=closed, 1=half-open, 2=open",
+			},
+			[]string{"endpoint"}, // "scan" or "document"
 		),
 
 		// Pricing registry shadow discrepancy ratio

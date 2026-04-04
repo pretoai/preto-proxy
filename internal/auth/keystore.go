@@ -23,12 +23,15 @@ var (
 // cachedWorkspace is the Redis-safe representation of a WorkspaceContext.
 // Provider keys are stored AES-GCM encrypted — never plaintext in Redis.
 type cachedWorkspace struct {
-	WorkspaceID          int64
-	APIKeyID             int64
-	PromptLoggingEnabled bool
-	PlanLimit            int64
-	HasProviderKey       bool
-	EncryptedKeys        map[string]string // provider → AES-GCM ciphertext
+	WorkspaceID               int64
+	APIKeyID                  int64
+	PromptLoggingEnabled      bool
+	PlanLimit                 int64
+	HasProviderKey            bool
+	EncryptedKeys             map[string]string // provider → AES-GCM ciphertext
+	GuardrailsEnabled         bool
+	PIIMaskingTemplate        string
+	DocumentPIIMaskingEnabled bool
 }
 
 // KeyStore handles API key validation and caching
@@ -66,11 +69,14 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 		var cw cachedWorkspace
 		if err := json.Unmarshal([]byte(cached), &cw); err == nil {
 			workspaceCtx := &models.WorkspaceContext{
-				WorkspaceID:          cw.WorkspaceID,
-				APIKeyID:             cw.APIKeyID,
-				PromptLoggingEnabled: cw.PromptLoggingEnabled,
-				PlanLimit:            cw.PlanLimit,
-				HasProviderKey:       cw.HasProviderKey,
+				WorkspaceID:               cw.WorkspaceID,
+				APIKeyID:                  cw.APIKeyID,
+				PromptLoggingEnabled:      cw.PromptLoggingEnabled,
+				PlanLimit:                 cw.PlanLimit,
+				HasProviderKey:            cw.HasProviderKey,
+				GuardrailsEnabled:         cw.GuardrailsEnabled,
+				PIIMaskingTemplate:        cw.PIIMaskingTemplate,
+				DocumentPIIMaskingEnabled: cw.DocumentPIIMaskingEnabled,
 			}
 			// Decrypt cached provider keys
 			if len(cw.EncryptedKeys) > 0 {
@@ -96,10 +102,13 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 	keyHash := HashAPIKey(apiKey)
 
 	var (
-		workspaceCtx        models.WorkspaceContext
-		keyID, workspaceID  int64
-		isActive            bool
-		promptLoggingEnabled bool
+		workspaceCtx              models.WorkspaceContext
+		keyID, workspaceID        int64
+		isActive                  bool
+		promptLoggingEnabled      bool
+		guardrailsEnabled         bool
+		piiMaskingTemplate        string
+		documentPIIMaskingEnabled bool
 	)
 
 	query := `
@@ -107,10 +116,14 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 			ak.id,
 			ak.workspace_id,
 			ak.is_active,
-			COALESCE(w.log_prompts, true) AS prompt_logging_enabled,
-			COALESCE(w.monthly_budget, 0) AS plan_limit
+			COALESCE(w.log_prompts, true)                          AS prompt_logging_enabled,
+			COALESCE(w.monthly_budget, 0)                          AS plan_limit,
+			COALESCE(gc.pii_masking_enabled, false)                AS guardrails_enabled,
+			COALESCE(w.pii_masking_template, 'observe')            AS pii_masking_template,
+			COALESCE(w.document_pii_masking_enabled, false)        AS document_pii_masking_enabled
 		FROM preto_api_keys ak
 		LEFT JOIN workspaces w ON w.id = ak.workspace_id
+		LEFT JOIN guardrail_configs gc ON gc.workspace_id = w.id
 		WHERE ak.key_hash = $1
 	`
 	err := ks.pg.QueryRow(ctx, query, keyHash).Scan(
@@ -119,6 +132,9 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 		&isActive,
 		&promptLoggingEnabled,
 		&workspaceCtx.PlanLimit,
+		&guardrailsEnabled,
+		&piiMaskingTemplate,
+		&documentPIIMaskingEnabled,
 	)
 	if err != nil {
 		ks.logger.Warn("database query failed",
@@ -134,13 +150,19 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 	workspaceCtx.APIKeyID = keyID
 	workspaceCtx.WorkspaceID = workspaceID
 	workspaceCtx.PromptLoggingEnabled = promptLoggingEnabled
+	workspaceCtx.GuardrailsEnabled = guardrailsEnabled
+	workspaceCtx.PIIMaskingTemplate = piiMaskingTemplate
+	workspaceCtx.DocumentPIIMaskingEnabled = documentPIIMaskingEnabled
 
 	// Load all active stored provider keys
 	cw := cachedWorkspace{
-		WorkspaceID:          workspaceID,
-		APIKeyID:             keyID,
-		PromptLoggingEnabled: promptLoggingEnabled,
-		PlanLimit:            workspaceCtx.PlanLimit,
+		WorkspaceID:               workspaceID,
+		APIKeyID:                  keyID,
+		PromptLoggingEnabled:      promptLoggingEnabled,
+		PlanLimit:                 workspaceCtx.PlanLimit,
+		GuardrailsEnabled:         guardrailsEnabled,
+		PIIMaskingTemplate:        piiMaskingTemplate,
+		DocumentPIIMaskingEnabled: documentPIIMaskingEnabled,
 	}
 	rows, rowsErr := ks.pg.Query(ctx, `
 		SELECT provider, encrypted_key

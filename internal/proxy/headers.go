@@ -87,6 +87,11 @@ func (s *HeaderSanitizer) SanitizeAndInject(
 // adds it automatically and handles decompression transparently — otherwise a
 // client-sent "Accept-Encoding: gzip" would cause Go to skip decompression and
 // the proxy would receive raw gzip bytes that break JSON parsing for token extraction.
+//
+// The X-Preto-* prefix covers all internal routing/control headers including:
+//   - X-Preto-Key, X-Preto-Feature, X-Preto-User-Id, X-Preto-Environment
+//   - X-Preto-Document-Type  (Phase 3.1 — must never leak to upstream providers)
+//   - X-Preto-Agent-Run-Id
 func (s *HeaderSanitizer) stripInternalHeaders(req *http.Request) {
 	for key := range req.Header {
 		if strings.HasPrefix(strings.ToLower(key), "x-preto-") {

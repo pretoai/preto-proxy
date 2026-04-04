@@ -51,6 +51,14 @@ type WorkspaceContext struct {
 	// Empty/nil means all models are permitted.
 	AllowedModels []string
 
-	// Guardrails — PII masking enabled for this workspace.
+	// Guardrails — text PII masking enabled for this workspace (from guardrail_configs).
 	GuardrailsEnabled bool
+
+	// PII masking mode: "observe" logs detections without replacing; "enforce" replaces.
+	// Defaults to "observe" when empty.
+	PIIMaskingTemplate string
+
+	// DocumentPIIMaskingEnabled — image OCR + masking before forwarding to LLM.
+	// When true, base64 image content blocks are replaced with masked extracted text.
+	DocumentPIIMaskingEnabled bool
 }

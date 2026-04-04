@@ -322,6 +322,11 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			original_provider,
 			fallback_provider,
 			pii_detected_count,
+			pii_entities_detected,
+			pii_entities_masked,
+			pii_entity_count,
+			document_type,
+			document_ocr_performed,
 			input_characters,
 			agent_run_id,
 			context_utilization_pct,
@@ -396,6 +401,11 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			entry.OriginalProvider,
 			entry.FallbackProvider,
 			uint16(entry.PIIDetectedCount),
+			nonNilStrings(entry.PIIEntitiesDetected),
+			nonNilStrings(entry.PIIEntitiesMasked),
+			uint16(entry.PIIDetectedCount), // pii_entity_count mirrors pii_detected_count
+			entry.DocumentType,
+			boolToUint8(entry.DocumentOCRPerformed),
 			uint32(entry.InputCharacters),
 			entry.AgentRunID,
 			entry.ContextUtilizationPct,
@@ -470,4 +480,18 @@ func (p *Pipeline) writePrompts(ctx context.Context, batch []*models.RequestLog)
 // QueueDepth returns the current queue depth
 func (p *Pipeline) QueueDepth() int {
 	return len(p.logChan)
+}
+
+func boolToUint8(b bool) uint8 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

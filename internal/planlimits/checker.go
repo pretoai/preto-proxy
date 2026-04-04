@@ -57,7 +57,7 @@ redis.call('EXPIRE', key, 7776000)
 if new_val > limit * 1.1 then
     return {1, tostring(new_val), "exceeded"}
 elseif new_val > limit then
-    return {0, tostring(new_val), "grace"}
+    return {1, tostring(new_val), "grace"}
 elseif new_val >= limit * 0.9 then
     return {0, tostring(new_val), "approaching"}
 else

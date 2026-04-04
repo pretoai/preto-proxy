@@ -70,8 +70,12 @@ type RequestLog struct {
 	OriginalProvider string
 	FallbackProvider string
 
-	// PII
-	PIIDetectedCount int
+	// PII — Phase 3.1 enrichment
+	PIIDetectedCount       int
+	PIIEntitiesDetected    []string // entity types found (e.g. ["IN_PAN", "EMAIL_ADDRESS"])
+	PIIEntitiesMasked      []string // entity types that were masked (action != detect_only)
+	DocumentType           string   // X-Preto-Document-Type value
+	DocumentOCRPerformed   bool     // true when image was OCR-extracted
 
 	// Phase 2: TTS character billing
 	InputCharacters int

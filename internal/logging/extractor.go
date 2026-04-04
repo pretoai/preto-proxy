@@ -74,8 +74,12 @@ type RequestMetadata struct {
 	OriginalProvider string
 	FallbackProvider string
 
-	// PII
-	PIIDetectedCount int
+	// PII — Phase 3.1 enrichment
+	PIIDetectedCount     int
+	PIIEntitiesDetected  []string // entity types found
+	PIIEntitiesMasked    []string // entity types that were masked
+	DocumentType         string   // X-Preto-Document-Type header value
+	DocumentOCRPerformed bool     // true when image was OCR-extracted
 
 	// Phase 2: TTS character billing
 	InputCharacters int
@@ -114,6 +118,7 @@ func ExtractMetadata(
 		EndUserID:         req.Header.Get("X-Preto-User-Id"),
 		Environment:       req.Header.Get("X-Preto-Environment"),
 		AgentRunID:        req.Header.Get("X-Preto-Agent-Run-Id"),
+		DocumentType:      req.Header.Get("X-Preto-Document-Type"),
 		Method:            req.Method,
 		HTTPStatus:        resp.StatusCode,
 		UserAgent:         req.UserAgent(),

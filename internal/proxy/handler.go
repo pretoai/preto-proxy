@@ -39,6 +39,7 @@ type Handler struct {
 	routingEngine    *routing.Engine
 	cache            cache.Cache
 	masker           *guardrails.Masker
+	piiClient        *guardrails.PIIClient
 }
 
 // NewHandler creates a new proxy handler
@@ -62,6 +63,11 @@ func NewHandler(
 		pricingTable:     pricingTable,
 		routingEngine:    routingEngine,
 	}
+}
+
+// SetPIIClient attaches a PIIClient to the handler for Presidio-based masking.
+func (h *Handler) SetPIIClient(c *guardrails.PIIClient) {
+	h.piiClient = c
 }
 
 // ServeHTTP handles the proxy request
@@ -172,9 +178,77 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// WS11: PII masking — mask PII in request body before forwarding to upstream.
+	// Phase 3.1: PII masking via Presidio (replaces legacy regex masker).
+	// Read document context headers before they are stripped by header sanitisation.
+	docType := r.Header.Get("X-Preto-Document-Type")   // e.g. "pan_card"
+	featureTag := r.Header.Get("X-Preto-Feature")       // already used for logging
+
 	var maskMapping *guardrails.MaskMapping
-	if h.masker != nil && workspaceCtx.GuardrailsEnabled {
+	var piiEntitiesDetected []string
+	var piiEntitiesMasked []string
+	var documentOCRPerformed bool
+
+	if h.piiClient != nil {
+		piiCtx, piiCancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer piiCancel()
+
+		wsID := workspaceCtx.WorkspaceID
+
+		// Step 1: Document masking — replace image blocks with masked OCR text (BR-PII-04)
+		if workspaceCtx.DocumentPIIMaskingEnabled && docType != "" {
+			reqBody, documentOCRPerformed = h.handleDocumentMasking(piiCtx, reqBody, wsID, docType, featureTag)
+		}
+
+		// Step 2: Text PII masking
+		if workspaceCtx.GuardrailsEnabled {
+			template := workspaceCtx.PIIMaskingTemplate
+			if template == "" {
+				template = "observe"
+			}
+
+			var docTypePtr, featureTagPtr *string
+			if docType != "" {
+				docTypePtr = &docType
+			}
+			if featureTag != "" {
+				featureTagPtr = &featureTag
+			}
+
+			requestIDStr := ""
+			if uid, ok := r.Context().Value("request_id").(string); ok {
+				requestIDStr = uid
+			} else {
+				requestIDStr = requestID
+			}
+
+			scanResult, err := h.piiClient.ScanAndMask(piiCtx, guardrails.ScanRequest{
+				Text:         string(reqBody),
+				WorkspaceID:  wsID,
+				DocumentType: docTypePtr,
+				FeatureTag:   featureTagPtr,
+				RequestID:    requestIDStr,
+			})
+
+			if err != nil {
+				// BR-PII-02: proceed with original body on error
+				h.logger.Warn("PII scan failed, proceeding with original body",
+					zap.Error(err),
+					zap.Int64("workspace_id", wsID),
+				)
+			} else {
+				piiEntitiesDetected = scanResult.EntitiesMasked // all detected types
+				if template == "enforce" && scanResult.PIICount > 0 {
+					reqBody = []byte(scanResult.MaskedText)
+					piiEntitiesMasked = scanResult.EntitiesMasked
+				}
+				if scanResult.PIICount > 0 {
+					// Maintain backwards-compat: set maskMapping for legacy unmask path
+					maskMapping = &guardrails.MaskMapping{Entries: make(map[string]string, scanResult.PIICount)}
+				}
+			}
+		}
+	} else if h.masker != nil && workspaceCtx.GuardrailsEnabled {
+		// Fallback to legacy regex masker if piiClient is not configured
 		maskedBody, mapping := h.masker.Mask(string(reqBody))
 		if len(mapping.Entries) > 0 {
 			reqBody = []byte(maskedBody)
@@ -252,7 +326,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if isStreaming {
 		// Route to streaming handler (pass estimatedCostUSD for budget settlement)
-		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog, estimatedCostUSD, routingDecision, maskMapping)
+		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog, estimatedCostUSD, routingDecision, maskMapping, PIIStreamContext{
+			EntitiesDetected:     piiEntitiesDetected,
+			EntitiesMasked:       piiEntitiesMasked,
+			DocumentType:         docType,
+			DocumentOCRPerformed: documentOCRPerformed,
+		})
 		return
 	}
 
@@ -293,6 +372,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, value := range values {
 			upstreamReq.Header.Add(key, value)
 		}
+	}
+
+	// If PII masking modified the body, delete Content-Length so Go's HTTP client
+	// will use chunked transfer encoding. Mismatched Content-Length causes upstream errors.
+	if len(piiEntitiesDetected) > 0 || documentOCRPerformed {
+		upstreamReq.Header.Del("Content-Length")
+		upstreamReq.ContentLength = -1
 	}
 
 	// Sanitize headers and inject auth using provider-aware logic
@@ -370,9 +456,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Preto-Cache", "MISS")
 	}
 
-	// WS11: Unmask PII in response body before returning to client
-	if maskMapping != nil && len(maskMapping.Entries) > 0 {
+	// WS11: Unmask PII in response body before returning to client (legacy regex masker)
+	if maskMapping != nil && len(maskMapping.Entries) > 0 && h.masker != nil {
 		respBody = []byte(h.masker.Unmask(string(respBody), maskMapping))
+	}
+
+	// Phase 3.1: PII detection response headers
+	if len(piiEntitiesDetected) > 0 {
+		w.Header().Set("X-Preto-Guardrail-PII-Detected", "true")
+		w.Header().Set("X-Preto-Guardrail-PII-Count", fmt.Sprintf("%d", len(piiEntitiesDetected)))
+		w.Header().Set("X-Preto-Guardrail-PII-Entities", strings.Join(piiEntitiesDetected, ","))
+		action := "observe"
+		if len(piiEntitiesMasked) > 0 {
+			action = "enforce"
+		}
+		w.Header().Set("X-Preto-Guardrail-PII-Action", action)
+	}
+	if documentOCRPerformed {
+		w.Header().Set("X-Preto-Document-OCR", "true")
 	}
 
 	// Copy response headers
@@ -457,9 +558,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			metadata.RoutingReason = routingDecision.Reason
 			metadata.RoutingConfidence = routingDecision.Confidence
 
-			// Enrich with PII detection count
-			if maskMapping != nil {
+			// Enrich with PII detection (Phase 3.1)
+			if len(piiEntitiesDetected) > 0 {
+				metadata.PIIDetectedCount = len(piiEntitiesDetected)
+				metadata.PIIEntitiesDetected = piiEntitiesDetected
+				metadata.PIIEntitiesMasked = piiEntitiesMasked
+				metadata.DocumentOCRPerformed = documentOCRPerformed
+			} else if maskMapping != nil {
 				metadata.PIIDetectedCount = len(maskMapping.Entries)
+			}
+			if docType != "" {
+				metadata.DocumentType = docType
 			}
 
 			// Phase 2: Character billing for TTS providers
@@ -483,4 +592,58 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.pipeline.Log(logEntry)
 		}
 	}
+}
+
+// handleDocumentMasking extracts base64 image blocks from the request body,
+// calls the PII extract-and-mask endpoint for each one, and replaces the image
+// blocks with masked text blocks. Returns the modified body and whether OCR ran.
+// On any error, returns the original body unchanged (BR-PII-02).
+func (h *Handler) handleDocumentMasking(
+	ctx context.Context,
+	body []byte,
+	workspaceID int64,
+	docType, featureTag string,
+) ([]byte, bool) {
+	blocks := guardrails.ExtractImageBlocksIndexed(body)
+	if len(blocks) == 0 {
+		return body, false
+	}
+
+	replacements := make(map[int]string, len(blocks))
+	ocrRan := false
+
+	for _, block := range blocks {
+		var docTypePtr, featureTagPtr *string
+		if docType != "" {
+			docTypePtr = &docType
+		}
+		if featureTag != "" {
+			featureTagPtr = &featureTag
+		}
+
+		result, err := h.piiClient.ExtractAndMask(ctx, guardrails.DocumentRequest{
+			Base64Image:  block.Base64Data,
+			WorkspaceID:  workspaceID,
+			DocumentType: docTypePtr,
+			FeatureTag:   featureTagPtr,
+		})
+		if err != nil {
+			// BR-PII-02: use the placeholder from ExtractAndMask (already set on error)
+			h.logger.Warn("document OCR failed, using placeholder", zap.Error(err))
+		}
+
+		replacements[block.SeqIndex] = fmt.Sprintf("[Document: %s]\n%s", docType, result.MaskedText)
+		if result.OCRPerformed {
+			ocrRan = true
+		}
+	}
+
+	modified, err := guardrails.ReplaceImageBlocksWithText(body, replacements)
+	if err != nil {
+		h.logger.Warn("image block replacement failed, using original body", zap.Error(err))
+		return body, false
+	}
+
+	// Remove Content-Length — body size changed after masking; let chunked TE handle it
+	return modified, ocrRan
 }

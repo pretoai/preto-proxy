@@ -19,6 +19,14 @@ import (
 	"go.uber.org/zap"
 )
 
+// PIIStreamContext carries PII masking results from handler.go into the streaming path.
+type PIIStreamContext struct {
+	EntitiesDetected   []string
+	EntitiesMasked     []string
+	DocumentType       string
+	DocumentOCRPerformed bool
+}
+
 // HandleStreaming handles SSE streaming requests
 func (h *Handler) HandleStreaming(
 	w http.ResponseWriter,
@@ -32,6 +40,7 @@ func (h *Handler) HandleStreaming(
 	estimatedCostUSD float64,
 	routingDecision routing.RoutingDecision,
 	maskMapping *guardrails.MaskMapping,
+	piiCtx PIIStreamContext,
 ) {
 	requestUUID, _ := uuid.Parse(requestID)
 
@@ -82,7 +91,9 @@ func (h *Handler) HandleStreaming(
 		return
 	}
 
-	// Update Content-Length for modified body
+	// Set Content-Length for the upstream request.
+	// If body was modified by PII masking the size may differ from the original
+	// Content-Length header — let the upstream use chunked transfer encoding instead.
 	upstreamReq.ContentLength = int64(len(modifiedBody))
 
 	// Copy original headers
@@ -250,9 +261,17 @@ func (h *Handler) HandleStreaming(
 		metadata.RoutingReason = routingDecision.Reason
 		metadata.RoutingConfidence = routingDecision.Confidence
 
-		// Enrich with PII detection count
-		if maskMapping != nil {
+		// Enrich with PII detection (Phase 3.1)
+		if len(piiCtx.EntitiesDetected) > 0 {
+			metadata.PIIDetectedCount = len(piiCtx.EntitiesDetected)
+			metadata.PIIEntitiesDetected = piiCtx.EntitiesDetected
+			metadata.PIIEntitiesMasked = piiCtx.EntitiesMasked
+			metadata.DocumentOCRPerformed = piiCtx.DocumentOCRPerformed
+		} else if maskMapping != nil {
 			metadata.PIIDetectedCount = len(maskMapping.Entries)
+		}
+		if piiCtx.DocumentType != "" {
+			metadata.DocumentType = piiCtx.DocumentType
 		}
 
 		// Phase 2: Character billing for TTS providers

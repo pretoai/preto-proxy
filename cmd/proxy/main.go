@@ -12,6 +12,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/preto-ai/preto-proxy/internal/auth"
 	"github.com/preto-ai/preto-proxy/internal/config"
+	"github.com/preto-ai/preto-proxy/internal/guardrails"
 	"github.com/preto-ai/preto-proxy/internal/health"
 	"github.com/preto-ai/preto-proxy/internal/logging"
 	"github.com/preto-ai/preto-proxy/internal/middleware"
@@ -239,6 +240,28 @@ func run() error {
 
 	// Initialize proxy handler with registry
 	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, activePricingTable, routingEngine, logger)
+
+	// Initialize PII client (Phase 3.1) — only if endpoints are configured
+	if cfg.PII.ScanEndpoint != "" {
+		piiMetrics := guardrails.NewMetricsAdapter(metrics)
+		piiClient := guardrails.NewPIIClient(
+			cfg.PII.ScanEndpoint,
+			cfg.PII.DocumentEndpoint,
+			cfg.PII.Timeout,
+			cfg.PII.FailureThreshold,
+			cfg.PII.WindowDuration,
+			cfg.PII.OpenDuration,
+			logger,
+			piiMetrics,
+		)
+		proxyHandler.SetPIIClient(piiClient)
+		logger.Info("PII client initialized",
+			zap.String("scan_url", cfg.PII.ScanEndpoint),
+			zap.String("document_url", cfg.PII.DocumentEndpoint),
+		)
+	} else {
+		logger.Info("PII client not configured (PII_SCAN_ENDPOINT not set)")
+	}
 
 	// Create router with all dependencies
 	router := server.NewRouter(&server.RouterDeps{

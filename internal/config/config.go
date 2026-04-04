@@ -22,6 +22,30 @@ type Config struct {
 	CircuitBreaker CircuitBreakerConfig `mapstructure:"circuit_breaker"`
 	Encryption     EncryptionConfig     `mapstructure:"encryption"`
 	Pricing        PricingConfig        `mapstructure:"pricing"`
+	PII            PIIConfig            `mapstructure:"pii"`
+}
+
+// PIIConfig controls how the proxy calls preto-api PII masking endpoints.
+type PIIConfig struct {
+	// ScanEndpoint is the URL for text PII scan-and-mask.
+	// Example: "http://preto-api-internal/internal/pii/scan-and-mask"
+	ScanEndpoint string `mapstructure:"scan_endpoint"`
+
+	// DocumentEndpoint is the URL for document image extract-and-mask.
+	DocumentEndpoint string `mapstructure:"document_endpoint"`
+
+	// HealthEndpoint is the URL for PII service health check.
+	HealthEndpoint string `mapstructure:"health_endpoint"`
+
+	// Timeout is the per-request timeout when calling PII endpoints (BR-PII-18).
+	// Default: 5s
+	Timeout time.Duration `mapstructure:"timeout"`
+
+	// Circuit breaker: trip after FailureThreshold failures within WindowDuration.
+	// Once open, stay open for OpenDuration before allowing a probe.
+	FailureThreshold int           `mapstructure:"failure_threshold"`  // Default: 10
+	WindowDuration   time.Duration `mapstructure:"window_duration"`    // Default: 60s
+	OpenDuration     time.Duration `mapstructure:"open_duration"`      // Default: 5m
 }
 
 // PricingConfig controls how the proxy fetches the dynamic pricing registry.
@@ -206,6 +230,12 @@ func Load(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
+	// PII config defaults
+	v.SetDefault("pii.timeout", 5*time.Second)
+	v.SetDefault("pii.failure_threshold", 10)
+	v.SetDefault("pii.window_duration", 60*time.Second)
+	v.SetDefault("pii.open_duration", 5*time.Minute)
+
 	// Environment variable overrides
 	v.AutomaticEnv()
 	v.SetEnvPrefix("PRETO")
@@ -331,6 +361,15 @@ func bindEnvVars(v *viper.Viper) {
 	v.BindEnv("circuit_breaker.timeout", "CIRCUIT_BREAKER_TIMEOUT")
 	v.BindEnv("circuit_breaker.max_requests", "CIRCUIT_BREAKER_MAX_REQUESTS")
 	v.BindEnv("circuit_breaker.interval", "CIRCUIT_BREAKER_INTERVAL")
+
+	// PII masking endpoints
+	v.BindEnv("pii.scan_endpoint", "PII_SCAN_ENDPOINT")
+	v.BindEnv("pii.document_endpoint", "PII_DOCUMENT_ENDPOINT")
+	v.BindEnv("pii.health_endpoint", "PII_HEALTH_ENDPOINT")
+	v.BindEnv("pii.timeout", "PII_TIMEOUT")
+	v.BindEnv("pii.failure_threshold", "PII_FAILURE_THRESHOLD")
+	v.BindEnv("pii.window_duration", "PII_WINDOW_DURATION")
+	v.BindEnv("pii.open_duration", "PII_OPEN_DURATION")
 
 	// Pricing registry
 	v.BindEnv("pricing.registry_endpoint", "PRICING_REGISTRY_ENDPOINT")
