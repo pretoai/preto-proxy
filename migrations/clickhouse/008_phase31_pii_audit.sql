@@ -78,7 +78,7 @@ SELECT
     sum(completion_cost_cents)                          AS total_completion_cost_cents,
     sum(thinking_tokens)                                AS total_thinking_tokens,
     countIf(routing_applied = true)                     AS routed_requests,
-    sumIf(total_cost_cents, routing_applied = true)     AS routed_cost_cents,
+    sumIf(r.total_cost_cents, r.routing_applied = 1)    AS routed_cost_cents,
     countIf(cache_hit = true)                           AS cache_hit_count,
     countIf(is_streaming = true)                        AS streaming_count,
     sum(latency_ms)                                     AS sum_latency_ms,
@@ -90,5 +90,5 @@ SELECT
     countIf(pii_entity_count > 0)                       AS pii_masked_request_count,
     sum(pii_entity_count)                               AS total_pii_entities_masked,
     countIf(document_ocr_performed = 1)                 AS ocr_request_count
-FROM llm_requests
-GROUP BY workspace_id, provider, model, hour;
+FROM llm_requests AS r
+GROUP BY r.workspace_id, r.provider, r.model, hour;
