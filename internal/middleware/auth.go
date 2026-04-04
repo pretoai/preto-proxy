@@ -3,15 +3,24 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/preto-ai/preto-proxy/internal/models"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
 )
 
+// authContextKey is an unexported type to avoid context key collisions.
+type authContextKey int
+
 type contextKey string
 
-const WorkspaceContextKey contextKey = "workspace_context"
+const (
+	WorkspaceContextKey contextKey = "workspace_context"
+	// AuthCompletedAtKey holds the time.Time when auth middleware finished,
+	// set in request context for the handler to compute ts_auth_completed_ms.
+	AuthCompletedAtKey authContextKey = iota
+)
 
 // KeyValidator validates API keys and returns workspace context.
 // *auth.KeyStore satisfies this interface.
@@ -56,6 +65,8 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 
 		// Add workspace context to request context
 		ctx := context.WithValue(r.Context(), WorkspaceContextKey, workspaceCtx)
+		// Record auth completion time for trace timestamp capture in handler.go
+		ctx = context.WithValue(ctx, AuthCompletedAtKey, time.Now())
 
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -67,4 +78,13 @@ func GetWorkspaceContext(ctx context.Context) *models.WorkspaceContext {
 		return workspaceCtx
 	}
 	return nil
+}
+
+// GetAuthCompletedAt returns the time when the auth middleware finished,
+// or a zero time if not set (e.g. in tests without the middleware).
+func GetAuthCompletedAt(ctx context.Context) time.Time {
+	if t, ok := ctx.Value(AuthCompletedAtKey).(time.Time); ok {
+		return t
+	}
+	return time.Time{}
 }

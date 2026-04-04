@@ -330,7 +330,16 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			input_characters,
 			agent_run_id,
 			context_utilization_pct,
-			thinking_tokens
+			thinking_tokens,
+			ts_auth_completed_ms,
+			ts_pii_masking_started_ms,
+			ts_pii_masking_completed_ms,
+			ts_upstream_sent_ms,
+			ts_upstream_received_ms,
+			ts_response_forwarded_ms,
+			request_headers_json,
+			response_headers_json,
+			prompt_content_original_encrypted
 		)
 	`)
 
@@ -410,6 +419,15 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			entry.AgentRunID,
 			entry.ContextUtilizationPct,
 			uint32(entry.ThinkingTokens),
+			entry.TSAuthCompletedMs,
+			entry.TSPIIMaskingStartedMs,
+			entry.TSPIIMaskingCompletedMs,
+			entry.TSUpstreamSentMs,
+			entry.TSUpstreamReceivedMs,
+			entry.TSResponseForwardedMs,
+			entry.RequestHeadersJSON,
+			entry.ResponseHeadersJSON,
+			entry.PromptContentOriginalEncrypted,
 		)
 
 		if err != nil {

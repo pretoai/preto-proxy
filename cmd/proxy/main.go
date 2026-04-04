@@ -240,6 +240,8 @@ func run() error {
 
 	// Initialize proxy handler with registry
 	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, activePricingTable, routingEngine, logger)
+	// Attach crypto for encrypting original prompts in the request trace pipeline
+	proxyHandler.SetCrypto(crypto)
 
 	// Initialize PII client (Phase 3.1) — only if endpoints are configured
 	if cfg.PII.ScanEndpoint != "" {

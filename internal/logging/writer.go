@@ -117,6 +117,18 @@ func CreateLogEntry(metadata *RequestMetadata) *models.RequestLog {
 		AgentRunID:            metadata.AgentRunID,
 		ContextUtilizationPct: metadata.ContextUtilizationPct,
 		ThinkingTokens:        metadata.ThinkingTokens,
-		CreatedAt:             metadata.ResponseTimestamp,
+
+		// Request Trace fields
+		TSAuthCompletedMs:              metadata.TSAuthCompletedMs,
+		TSPIIMaskingStartedMs:          metadata.TSPIIMaskingStartedMs,
+		TSPIIMaskingCompletedMs:        metadata.TSPIIMaskingCompletedMs,
+		TSUpstreamSentMs:               metadata.TSUpstreamSentMs,
+		TSUpstreamReceivedMs:           metadata.TSUpstreamReceivedMs,
+		TSResponseForwardedMs:          metadata.TSResponseForwardedMs,
+		RequestHeadersJSON:             metadata.RequestHeadersJSON,
+		ResponseHeadersJSON:            metadata.ResponseHeadersJSON,
+		PromptContentOriginalEncrypted: metadata.PromptContentOriginalEncrypted,
+
+		CreatedAt: metadata.ResponseTimestamp,
 	}
 }

@@ -13,18 +13,35 @@ import (
 	"github.com/google/uuid"
 	"github.com/preto-ai/preto-proxy/internal/guardrails"
 	"github.com/preto-ai/preto-proxy/internal/logging"
+	chimiddleware "github.com/preto-ai/preto-proxy/internal/middleware"
 	"github.com/preto-ai/preto-proxy/internal/models"
 	"github.com/preto-ai/preto-proxy/internal/routing"
 	"github.com/preto-ai/preto-proxy/pkg/httputil"
 	"go.uber.org/zap"
 )
 
+// traceTimestamps carries per-stage timestamp data from HandleStreaming into createStreamingMetadata.
+type traceTimestamps struct {
+	AuthCompletedMs            float64
+	PIIMaskingStartedMs        float64
+	PIIMaskingCompletedMs      float64
+	UpstreamSentMs             float64
+	UpstreamReceivedMs         float64
+	ResponseForwardedMs        float64
+	RequestHeadersJSON         string
+	ResponseHeadersJSON        string
+	PromptContentOriginalEncrypted *string
+}
+
 // PIIStreamContext carries PII masking results from handler.go into the streaming path.
 type PIIStreamContext struct {
-	EntitiesDetected   []string
-	EntitiesMasked     []string
-	DocumentType       string
-	DocumentOCRPerformed bool
+	EntitiesDetected            []string
+	EntitiesMasked              []string
+	DocumentType                string
+	DocumentOCRPerformed        bool
+	MaskingStartedMs            float64
+	MaskingCompletedMs          float64
+	PromptContentOriginalEncrypted *string
 }
 
 // HandleStreaming handles SSE streaming requests
@@ -127,6 +144,20 @@ func (h *Handler) HandleStreaming(
 		zap.String("auth_mode", authMode),
 		zap.String("target_url", targetURL.String()),
 	)
+
+	// Trace: capture auth-completed timestamp from context
+	tsAuthCompletedMs := func() float64 {
+		authCompletedAt := chimiddleware.GetAuthCompletedAt(r.Context())
+		if authCompletedAt.IsZero() {
+			return 0.0
+		}
+		return float64(authCompletedAt.Sub(startTime).Milliseconds())
+	}()
+
+	// Trace: capture request headers before forwarding (after sanitize so auth is redacted)
+	reqHeadersJSON := CaptureRequestHeaders(upstreamReq)
+
+	tsUpstreamSentMs := float64(time.Since(startTime).Milliseconds())
 
 	// Forward request to upstream (with retry on 429/5xx, before any bytes written to client)
 	resp, err := doWithRetry(provider.HTTPClient(), upstreamReq, modifiedBody, h.logger)
@@ -242,6 +273,8 @@ func (h *Handler) HandleStreaming(
 	if shouldLog && h.pipeline != nil {
 		// Create adapter for logging package
 		adapter := &providerAdapter{provider: provider}
+		tsResponseForwardedMs := float64(time.Since(startTime).Milliseconds())
+		respHeadersJSON := CaptureResponseHeaders(resp)
 		metadata := createStreamingMetadata(
 			r,
 			resp,
@@ -253,6 +286,17 @@ func (h *Handler) HandleStreaming(
 			requestUUID,
 			startTime,
 			ttfbMs,
+			traceTimestamps{
+				AuthCompletedMs:             tsAuthCompletedMs,
+				PIIMaskingStartedMs:         piiCtx.MaskingStartedMs,
+				PIIMaskingCompletedMs:       piiCtx.MaskingCompletedMs,
+				UpstreamSentMs:              tsUpstreamSentMs,
+				UpstreamReceivedMs:          float64(ttfbMs),
+				ResponseForwardedMs:         tsResponseForwardedMs,
+				RequestHeadersJSON:          reqHeadersJSON,
+				ResponseHeadersJSON:         respHeadersJSON,
+				PromptContentOriginalEncrypted: piiCtx.PromptContentOriginalEncrypted,
+			},
 		)
 
 		// Enrich metadata with routing decision
@@ -315,6 +359,7 @@ func createStreamingMetadata(
 	requestID uuid.UUID,
 	startTime time.Time,
 	ttfbMs int64,
+	trace traceTimestamps,
 ) *logging.RequestMetadata {
 	metadata := &logging.RequestMetadata{
 		RequestID:         requestID,
@@ -372,6 +417,21 @@ func createStreamingMetadata(
 	if workspaceCtx.PromptLoggingEnabled {
 		metadata.CompletionText = extractCompletionFromChunks(chunks, provider)
 	}
+
+	// Populate request trace fields
+	metadata.TSAuthCompletedMs = trace.AuthCompletedMs
+	metadata.TSPIIMaskingStartedMs = trace.PIIMaskingStartedMs
+	metadata.TSPIIMaskingCompletedMs = trace.PIIMaskingCompletedMs
+	metadata.TSUpstreamSentMs = trace.UpstreamSentMs
+	metadata.TSUpstreamReceivedMs = trace.UpstreamReceivedMs
+	metadata.TSResponseForwardedMs = trace.ResponseForwardedMs
+	if trace.RequestHeadersJSON != "" {
+		metadata.RequestHeadersJSON = &trace.RequestHeadersJSON
+	}
+	if trace.ResponseHeadersJSON != "" {
+		metadata.ResponseHeadersJSON = &trace.ResponseHeadersJSON
+	}
+	metadata.PromptContentOriginalEncrypted = trace.PromptContentOriginalEncrypted
 
 	return metadata
 }

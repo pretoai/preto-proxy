@@ -89,5 +89,21 @@ type RequestLog struct {
 	// Gemini thinking tokens (tracked separately; already included in CompletionTokens)
 	ThinkingTokens int
 
+	// Request Trace: per-stage timestamps (ms relative to request start; 0.0 = stage skipped)
+	TSAuthCompletedMs        float64
+	TSPIIMaskingStartedMs    float64
+	TSPIIMaskingCompletedMs  float64
+	TSUpstreamSentMs         float64
+	TSUpstreamReceivedMs     float64
+	TSResponseForwardedMs    float64
+
+	// Request Trace: headers captured as JSON strings (auth values redacted)
+	RequestHeadersJSON  *string
+	ResponseHeadersJSON *string
+
+	// Request Trace: original prompt before PII masking (AES-256 encrypted)
+	// Only populated when PII enforce mode is active and prompt logging is enabled.
+	PromptContentOriginalEncrypted *string
+
 	CreatedAt time.Time
 }

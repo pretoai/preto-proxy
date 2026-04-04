@@ -13,6 +13,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/preto-ai/preto-proxy/internal/auth"
 	"github.com/preto-ai/preto-proxy/internal/cache"
 	"github.com/preto-ai/preto-proxy/internal/guardrails"
 	"github.com/preto-ai/preto-proxy/internal/logging"
@@ -40,6 +41,7 @@ type Handler struct {
 	cache            cache.Cache
 	masker           *guardrails.Masker
 	piiClient        *guardrails.PIIClient
+	crypto           *auth.Crypto // for encrypting original prompt before PII masking
 }
 
 // NewHandler creates a new proxy handler
@@ -70,6 +72,12 @@ func (h *Handler) SetPIIClient(c *guardrails.PIIClient) {
 	h.piiClient = c
 }
 
+// SetCrypto attaches the AES-256 crypto instance for encrypting original prompts
+// before PII masking in the request trace pipeline.
+func (h *Handler) SetCrypto(c *auth.Crypto) {
+	h.crypto = c
+}
+
 // ServeHTTP handles the proxy request
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	requestID := middleware.GetReqID(r.Context())
@@ -83,6 +91,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		requestID = requestUUID.String()
 	}
 	startTime := time.Now()
+
+	// Capture auth-completed timestamp injected by the auth middleware.
+	// Used for ts_auth_completed_ms in the trace pipeline.
+	authCompletedAt := chimiddleware.GetAuthCompletedAt(r.Context())
+	tsAuthCompletedMs := func() float64 {
+		if authCompletedAt.IsZero() {
+			return 0.0
+		}
+		return float64(authCompletedAt.Sub(startTime).Milliseconds())
+	}()
 
 	// Get workspace context from auth middleware
 	workspaceCtx := chimiddleware.GetWorkspaceContext(r.Context())
@@ -187,6 +205,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var piiEntitiesDetected []string
 	var piiEntitiesMasked []string
 	var documentOCRPerformed bool
+	var tsPIIMaskingStartedMs, tsPIIMaskingCompletedMs float64
+	var promptContentOriginalEncrypted *string
 
 	if h.piiClient != nil {
 		piiCtx, piiCancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -221,6 +241,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				requestIDStr = requestID
 			}
 
+			// Trace: capture original prompt before masking (enforce mode + logging enabled)
+			if template == "enforce" && workspaceCtx.PromptLoggingEnabled && h.crypto != nil {
+				enc, encErr := h.crypto.Encrypt(string(reqBody))
+				if encErr == nil {
+					promptContentOriginalEncrypted = &enc
+				}
+			}
+
+			tsPIIMaskingStartedMs = float64(time.Since(startTime).Milliseconds())
 			scanResult, err := h.piiClient.ScanAndMask(piiCtx, guardrails.ScanRequest{
 				Text:         string(reqBody),
 				WorkspaceID:  wsID,
@@ -246,6 +275,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					maskMapping = &guardrails.MaskMapping{Entries: make(map[string]string, scanResult.PIICount)}
 				}
 			}
+			tsPIIMaskingCompletedMs = float64(time.Since(startTime).Milliseconds())
 		}
 	} else if h.masker != nil && workspaceCtx.GuardrailsEnabled {
 		// Fallback to legacy regex masker if piiClient is not configured
@@ -327,10 +357,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if isStreaming {
 		// Route to streaming handler (pass estimatedCostUSD for budget settlement)
 		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog, estimatedCostUSD, routingDecision, maskMapping, PIIStreamContext{
-			EntitiesDetected:     piiEntitiesDetected,
-			EntitiesMasked:       piiEntitiesMasked,
-			DocumentType:         docType,
-			DocumentOCRPerformed: documentOCRPerformed,
+			EntitiesDetected:            piiEntitiesDetected,
+			EntitiesMasked:              piiEntitiesMasked,
+			DocumentType:                docType,
+			DocumentOCRPerformed:        documentOCRPerformed,
+			MaskingStartedMs:            tsPIIMaskingStartedMs,
+			MaskingCompletedMs:          tsPIIMaskingCompletedMs,
+			PromptContentOriginalEncrypted: promptContentOriginalEncrypted,
 		})
 		return
 	}
@@ -401,6 +434,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		zap.String("target_url", targetURL.String()),
 	)
 
+	// Trace: capture sanitized request headers just before sending upstream
+	// (after SanitizeAndInject so auth header is already stripped/injected)
+	reqHeadersJSON := CaptureRequestHeaders(upstreamReq)
+	tsUpstreamSentMs := float64(time.Since(startTime).Milliseconds())
+
 	// Forward request to upstream (with retry on 429/5xx)
 	resp, err := doWithRetry(provider.HTTPClient(), upstreamReq, reqBody, h.logger)
 	if err != nil {
@@ -439,6 +477,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httputil.ErrorResponse(w, models.ErrInternalServerResponse())
 		return
 	}
+
+	// Trace: capture upstream received timestamp and response headers
+	tsUpstreamReceivedMs := float64(time.Since(startTime).Milliseconds())
+	respHeadersJSON := CaptureResponseHeaders(resp)
 
 	// WS7: Store response in cache on miss (successful responses only)
 	if h.cache != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
@@ -491,6 +533,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		)
 		return
 	}
+
+	// Trace: capture response-forwarded timestamp (after full body written to caller)
+	tsResponseForwardedMs := float64(time.Since(startTime).Milliseconds())
 
 	duration := time.Since(startTime)
 	h.logger.Info("request completed",
@@ -586,6 +631,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					metadata.ContextUtilizationPct = float32(totalTokens) / float32(contextWindow) * 100
 				}
 			}
+
+			// Enrich with trace timestamps and headers
+			metadata.TSAuthCompletedMs = tsAuthCompletedMs
+			metadata.TSPIIMaskingStartedMs = tsPIIMaskingStartedMs
+			metadata.TSPIIMaskingCompletedMs = tsPIIMaskingCompletedMs
+			metadata.TSUpstreamSentMs = tsUpstreamSentMs
+			metadata.TSUpstreamReceivedMs = tsUpstreamReceivedMs
+			metadata.TSResponseForwardedMs = tsResponseForwardedMs
+			if reqHeadersJSON != "" {
+				metadata.RequestHeadersJSON = &reqHeadersJSON
+			}
+			if respHeadersJSON != "" {
+				metadata.ResponseHeadersJSON = &respHeadersJSON
+			}
+			metadata.PromptContentOriginalEncrypted = promptContentOriginalEncrypted
 
 			// Create log entry and send to pipeline
 			logEntry := logging.CreateLogEntry(metadata)
