@@ -18,6 +18,20 @@ type ModelPricing struct {
 	OutputPricePerM float64 `yaml:"output_price_per_1m"`
 	ContextWindow   int     `yaml:"context_window"`
 	CharPricePerM   float64 `yaml:"char_price_per_1m"`
+
+	// Context-length tiered pricing (currently used by Gemini 2.5 Pro and Flash).
+	// When InputPricePerM > LongContextThresholdTokens, LongContextInputPricePerM
+	// and LongContextOutputPricePerM are used instead.
+	// Zero values disable tiered pricing for this model.
+	LongContextThresholdTokens int     `yaml:"long_context_threshold_tokens"`
+	LongContextInputPricePerM  float64 `yaml:"long_context_input_per_1m"`
+	LongContextOutputPricePerM float64 `yaml:"long_context_output_per_1m"`
+
+	// Batch API pricing (currently used by Gemini Batch API — 50% discount).
+	// When non-zero, these override the standard prices for batch requests.
+	// Batch detection is done by the caller (path contains /batches).
+	BatchInputPricePerM  float64 `yaml:"batch_input_per_1m"`
+	BatchOutputPricePerM float64 `yaml:"batch_output_per_1m"`
 }
 
 // ProviderDefault holds default pricing for a provider
@@ -120,7 +134,7 @@ func (t *Table) CalculateCost(provider, modelName string, inputTokens, outputTok
 	// Step 1: Try exact match
 	key := fmt.Sprintf("%s:%s", provider, modelName)
 	if pricing, ok := t.models[key]; ok {
-		return calculateCost(pricing.InputPricePerM, pricing.OutputPricePerM, inputTokens, outputTokens)
+		return calculateCostTiered(pricing, inputTokens, outputTokens)
 	}
 
 	// Step 2: Try normalized match
@@ -128,7 +142,7 @@ func (t *Table) CalculateCost(provider, modelName string, inputTokens, outputTok
 	if normalized != modelName {
 		normalizedKey := fmt.Sprintf("%s:%s", provider, normalized)
 		if pricing, ok := t.models[normalizedKey]; ok {
-			return calculateCost(pricing.InputPricePerM, pricing.OutputPricePerM, inputTokens, outputTokens)
+			return calculateCostTiered(pricing, inputTokens, outputTokens)
 		}
 	}
 
@@ -177,6 +191,23 @@ func calculateCost(inputPricePerM, outputPricePerM float64, inputTokens, outputT
 	inputCost := (float64(inputTokens) / 1_000_000.0) * inputPricePerM
 	outputCost := (float64(outputTokens) / 1_000_000.0) * outputPricePerM
 	return inputCost + outputCost
+}
+
+// calculateCostTiered applies context-length tiered pricing if the model has
+// a long-context threshold and the input exceeds it.
+// Currently used for Gemini 2.5 Pro and Flash (2x rate above 200K tokens).
+func calculateCostTiered(pricing *ModelPricing, inputTokens, outputTokens int) float64 {
+	inputPricePerM := pricing.InputPricePerM
+	outputPricePerM := pricing.OutputPricePerM
+
+	if pricing.LongContextThresholdTokens > 0 &&
+		inputTokens > pricing.LongContextThresholdTokens &&
+		pricing.LongContextInputPricePerM > 0 {
+		inputPricePerM = pricing.LongContextInputPricePerM
+		outputPricePerM = pricing.LongContextOutputPricePerM
+	}
+
+	return calculateCost(inputPricePerM, outputPricePerM, inputTokens, outputTokens)
 }
 
 // GetContextWindow returns the context window size for a model.
@@ -235,6 +266,17 @@ func (t *Table) CalculateCharacterCost(provider, modelName string, characters in
 // normalizeModelName applies provider-specific normalization
 func normalizeModelName(provider, model string) string {
 	switch provider {
+	case "gemini":
+		// Gemini API returns versioned names like gemini-2.5-flash-001.
+		// Strip -NNN (3-digit version) suffix to get canonical name.
+		re := regexp.MustCompile(`-\d{3}$`)
+		if normalized := re.ReplaceAllString(model, ""); normalized != model {
+			return normalized
+		}
+		// Also handle dated preview suffixes like -exp-03-25, -preview-0325
+		reDate := regexp.MustCompile(`-(exp|preview)-\d{4,6}$`)
+		return reDate.ReplaceAllString(model, "")
+
 	case "anthropic":
 		// Strip -YYYYMMDD suffix
 		re := regexp.MustCompile(`-\d{8}$`)

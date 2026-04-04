@@ -1,0 +1,201 @@
+# Preto.ai — Recommendation Engine Configuration
+# This file contains the data used by preto-api's recommendation engine.
+# It was split out from pricing.yaml during Phase D of the dynamic pricing registry rollout.
+# Pricing data (per-token costs) now lives in PostgreSQL (model_pricing_registry table),
+# synced from LiteLLM. This file retains only the non-pricing, recommendation-specific data.
+
+# ─── Model Tiers ───
+# Used by get_expensive_models() to find candidates for downgrade recommendations.
+providers:
+  openai:
+    models:
+      gpt-5:          { tier: flagship }
+      o3:             { tier: flagship }
+      gpt-4.1:        { tier: mid }
+      gpt-4o:         { tier: mid }
+      o4-mini:        { tier: mid }
+      gpt-5-mini:     { tier: budget }
+      gpt-4.1-mini:   { tier: budget }
+      gpt-4.1-nano:   { tier: budget }
+      gpt-4o-mini:    { tier: budget }
+      gpt-4-turbo:    { tier: legacy }
+      gpt-4:          { tier: legacy }
+      gpt-3.5-turbo:  { tier: legacy }
+
+  anthropic:
+    models:
+      claude-opus-4-6:   { tier: flagship }
+      claude-opus-4-5:   { tier: flagship }
+      claude-sonnet-4-6: { tier: mid }
+      claude-sonnet-4-5: { tier: mid }
+      claude-sonnet-4:   { tier: mid }
+      claude-haiku-4-5:  { tier: budget }
+      claude-haiku-3-5:  { tier: budget }
+      claude-haiku-3:    { tier: budget }
+      claude-opus-4-1:   { tier: legacy }
+
+  nvidia:
+    models:
+      llama-3.1-405b: { tier: flagship }
+      llama-3.1-70b:  { tier: mid }
+      mixtral-8x22b:  { tier: mid }
+      llama-3.1-8b:   { tier: budget }
+
+  gemini:
+    models:
+      gemini-2.5-pro:        { tier: flagship }
+      gemini-3-pro-preview:  { tier: flagship }
+      gemini-2.5-flash:      { tier: mid }
+      gemini-3-flash-preview: { tier: mid }
+      gemini-2.5-flash-lite: { tier: budget }
+
+# ─── Model Equivalence Map (for cross-provider recommendations) ───
+model_equivalences:
+  - provider_a: openai
+    model_a: gpt-5
+    provider_b: anthropic
+    model_b: claude-sonnet-4-6
+    quality_parity: approximate
+    notes: "Both are primary production models. Different strengths."
+
+  - provider_a: openai
+    model_a: gpt-5-mini
+    provider_b: anthropic
+    model_b: claude-haiku-4-5
+    quality_parity: approximate
+    notes: "Budget tier equivalents."
+
+  - provider_a: openai
+    model_a: gpt-4o
+    provider_b: anthropic
+    model_b: claude-sonnet-4-5
+    quality_parity: approximate
+
+  - provider_a: openai
+    model_a: gpt-4o-mini
+    provider_b: anthropic
+    model_b: claude-haiku-4-5
+    quality_parity: approximate
+
+  - provider_a: openai
+    model_a: gpt-4o
+    provider_b: gemini
+    model_b: gemini-2.5-pro
+    quality_parity: approximate
+    notes: "Both are premium production models. Gemini ~50% cheaper for comparable tasks."
+
+  - provider_a: openai
+    model_a: gpt-4o-mini
+    provider_b: gemini
+    model_b: gemini-2.5-flash
+    quality_parity: approximate
+    notes: "Mid-tier equivalents. Gemini Flash is ~85% cheaper than GPT-4o-mini."
+
+  - provider_a: openai
+    model_a: gpt-3.5-turbo
+    provider_b: gemini
+    model_b: gemini-2.5-flash-lite
+    quality_parity: approximate
+    notes: "Budget tier. Gemini Flash-Lite is ~90% cheaper."
+
+# ─── Downgrade Paths (for Rule 1: Model Downgrade recommendation) ───
+downgrade_paths:
+  openai:
+    - from: gpt-5
+      to: gpt-5-mini
+      savings_pct: 80
+      quality_note: "Good for simple tasks <500 tokens. A/B test first."
+      risk: low
+
+    - from: gpt-4o
+      to: gpt-4o-mini
+      savings_pct: 94
+      quality_note: "Handles classification, extraction, simple Q&A well."
+      risk: low
+
+    - from: gpt-4.1
+      to: gpt-4.1-mini
+      savings_pct: 80
+      quality_note: "Same 1M context. Good for long-doc tasks that aren't complex."
+      risk: low
+
+    - from: gpt-4.1
+      to: gpt-4.1-nano
+      savings_pct: 95
+      quality_note: "Cheapest option. Best for high-volume classification/routing."
+      risk: medium
+
+    - from: o3
+      to: o4-mini
+      savings_pct: 45
+      quality_note: "Good for moderate reasoning. May struggle with hardest problems."
+      risk: medium
+
+    - from: gpt-4
+      to: gpt-5-mini
+      savings_pct: 97
+      quality_note: "GPT-5 Mini is BETTER and 97% cheaper than GPT-4. Upgrade immediately."
+      risk: negative
+
+    - from: gpt-4-turbo
+      to: gpt-5
+      savings_pct: 88
+      quality_note: "GPT-5 is better and cheaper. No reason to stay on GPT-4 Turbo."
+      risk: negative
+
+    - from: gpt-3.5-turbo
+      to: gpt-4.1-nano
+      savings_pct: 73
+      quality_note: "GPT-4.1 Nano is better and cheaper. Migrate."
+      risk: negative
+
+  anthropic:
+    - from: claude-opus-4-6
+      to: claude-sonnet-4-6
+      savings_pct: 40
+      quality_note: "Sonnet handles most production tasks well. Reserve Opus for complex reasoning."
+      risk: low
+
+    - from: claude-sonnet-4-6
+      to: claude-haiku-4-5
+      savings_pct: 67
+      quality_note: "Haiku is fast and cheap. Good for simple tasks, classification."
+      risk: low
+
+    - from: claude-opus-4-1
+      to: claude-opus-4-6
+      savings_pct: 67
+      quality_note: "Opus 4.6 is better AND 67% cheaper. Upgrade immediately."
+      risk: negative
+
+    - from: claude-opus-4-1
+      to: claude-sonnet-4-6
+      savings_pct: 80
+      quality_note: "Sonnet 4.6 is comparable for most tasks at 80% less cost."
+      risk: low
+
+  gemini:
+    - from: gemini-2.5-pro
+      to: gemini-2.5-flash
+      savings_pct: 76
+      quality_note: "Flash handles most extraction and classification tasks. Reserve Pro for complex reasoning."
+      risk: low
+
+    - from: gemini-2.5-flash
+      to: gemini-2.5-flash-lite
+      savings_pct: 67
+      quality_note: "Flash-Lite is ideal for short-output tasks (< 500 tokens). A/B test first."
+      risk: low
+
+# ─── Embedding Downgrade Paths (for Rule 3: Cheaper Embeddings) ───
+embedding_downgrades:
+  openai:
+    - from: text-embedding-ada-002
+      to: text-embedding-3-small
+      savings_pct: 85
+      quality_note: "Legacy model. text-embedding-3-small is better and cheaper."
+
+    - from: text-embedding-3-large
+      to: text-embedding-3-small
+      savings_pct: 85
+      quality_note: "<2% quality difference for texts under 500 tokens."

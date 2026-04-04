@@ -330,6 +330,7 @@ func createStreamingMetadata(
 	metadata.PromptTokens = int(acc.InputTokens)
 	metadata.CompletionTokens = int(acc.OutputTokens)
 	metadata.TotalTokens = int(acc.InputTokens + acc.OutputTokens)
+	metadata.ThinkingTokens = int(acc.ThinkingTokens)
 
 	// Extract prompt hash
 	if promptContent := provider.ExtractPromptContent(reqBody); promptContent != "" {

@@ -12,10 +12,11 @@ import (
 // TokenUsage represents extracted token counts
 // Matches proxy.TokenUsage to avoid conversion
 type TokenUsage struct {
-	InputTokens  uint32
-	OutputTokens uint32
-	TotalTokens  uint32
-	Model        string
+	InputTokens    uint32
+	OutputTokens   uint32
+	TotalTokens    uint32
+	ThinkingTokens uint32 // Gemini thinking tokens (billed at output rate, already in OutputTokens)
+	Model          string
 }
 
 // Provider interface for metadata extraction (avoid circular dependency)
@@ -84,6 +85,9 @@ type RequestMetadata struct {
 
 	// Phase 2: Context window utilization
 	ContextUtilizationPct float32
+
+	// Gemini thinking tokens (tracked separately; already included in CompletionTokens)
+	ThinkingTokens int
 }
 
 // ExtractMetadata extracts metadata from request and response using provider interface
@@ -137,6 +141,7 @@ func ExtractMetadata(
 		metadata.PromptTokens = int(usage.InputTokens)
 		metadata.CompletionTokens = int(usage.OutputTokens)
 		metadata.TotalTokens = int(usage.TotalTokens)
+		metadata.ThinkingTokens = int(usage.ThinkingTokens)
 		metadata.ModelUsed = usage.Model
 
 		// Extract completion text if logging enabled

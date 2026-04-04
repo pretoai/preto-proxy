@@ -19,10 +19,11 @@ func (a *providerAdapter) ExtractRequestModel(body []byte) string {
 func (a *providerAdapter) ExtractUsage(statusCode int, body []byte) logging.TokenUsage {
 	usage := a.provider.ExtractUsage(statusCode, body)
 	return logging.TokenUsage{
-		InputTokens:  usage.InputTokens,
-		OutputTokens: usage.OutputTokens,
-		TotalTokens:  usage.TotalTokens,
-		Model:        usage.Model,
+		InputTokens:    usage.InputTokens,
+		OutputTokens:   usage.OutputTokens,
+		TotalTokens:    usage.TotalTokens,
+		ThinkingTokens: usage.ThinkingTokens,
+		Model:          usage.Model,
 	}
 }
 

@@ -3,6 +3,7 @@ package logging
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -128,6 +129,13 @@ func (p *Pipeline) Log(entry *models.RequestLog) {
 			entry.PromptTokens,
 			entry.CompletionTokens,
 		)
+	}
+
+	// Apply 50% batch discount for Gemini Batch API requests (/batches endpoint).
+	// Batch prices are half the standard rate; this mirrors the BatchInputPricePerM
+	// values stored in the pricing table's ModelPricing struct.
+	if entry.Provider == "gemini" && strings.Contains(entry.Endpoint, "/batches") {
+		entry.CostUSD *= 0.5
 	}
 
 	// Increment monthly cost counter in Redis so plan-limit checks stay current.
@@ -316,7 +324,8 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			pii_detected_count,
 			input_characters,
 			agent_run_id,
-			context_utilization_pct
+			context_utilization_pct,
+			thinking_tokens
 		)
 	`)
 
@@ -390,6 +399,7 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			uint32(entry.InputCharacters),
 			entry.AgentRunID,
 			entry.ContextUtilizationPct,
+			uint32(entry.ThinkingTokens),
 		)
 
 		if err != nil {

@@ -76,13 +76,18 @@ func (s *HeaderSanitizer) SanitizeAndInject(
 	return authMode, nil
 }
 
-// stripInternalHeaders removes all X-Preto-* headers
+// stripInternalHeaders removes all X-Preto-* headers and transport-level headers
+// that the proxy must own. Accept-Encoding is stripped so Go's http.Transport
+// adds it automatically and handles decompression transparently — otherwise a
+// client-sent "Accept-Encoding: gzip" would cause Go to skip decompression and
+// the proxy would receive raw gzip bytes that break JSON parsing for token extraction.
 func (s *HeaderSanitizer) stripInternalHeaders(req *http.Request) {
 	for key := range req.Header {
 		if strings.HasPrefix(strings.ToLower(key), "x-preto-") {
 			req.Header.Del(key)
 		}
 	}
+	req.Header.Del("Accept-Encoding")
 }
 
 // stripIrrelevantAuthHeaders removes auth headers that don't belong to this provider

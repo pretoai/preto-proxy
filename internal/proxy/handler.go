@@ -70,7 +70,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if requestID == "" {
 		requestID = uuid.New().String()
 	}
-	requestUUID, _ := uuid.Parse(requestID)
+	requestUUID, err := uuid.Parse(requestID)
+	if err != nil {
+		// chi's RequestID middleware generates non-UUID strings; generate a fresh UUID
+		requestUUID = uuid.New()
+		requestID = requestUUID.String()
+	}
 	startTime := time.Now()
 
 	// Get workspace context from auth middleware
@@ -229,8 +234,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Check if this is a streaming request (body already read above)
-	if provider.ShouldStream(reqBody) {
+	// Check if this is a streaming request.
+	// Most providers signal streaming via "stream": true in the body.
+	// Gemini native signals it via :streamGenerateContent in the URL path —
+	// detected via the optional PathStreamDetector interface.
+	isStreaming := provider.ShouldStream(reqBody)
+	if !isStreaming {
+		if pathDetector, ok := provider.(PathStreamDetector); ok {
+			isStreaming = pathDetector.IsStreamingPath(r.URL.Path)
+		}
+	}
+	if isStreaming {
 		// Route to streaming handler (pass estimatedCostUSD for budget settlement)
 		h.HandleStreaming(w, r, provider, requestID, workspaceCtx, reqBody, startTime, shouldLog, estimatedCostUSD, routingDecision, maskMapping)
 		return

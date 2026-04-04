@@ -73,6 +73,28 @@ proxy:
     max_conns_per_host: 100
     idle_conn_timeout: 90s
 
+  gemini:
+    base_url: https://generativelanguage.googleapis.com
+    timeout:
+      connect: 10s
+      read: 120s
+      stream: 300s
+      body: 30s
+    max_idle_conns: 200
+    max_conns_per_host: 100
+    idle_conn_timeout: 90s
+
+  gemini_openai:
+    base_url: https://generativelanguage.googleapis.com
+    timeout:
+      connect: 10s
+      read: 120s
+      stream: 300s
+      body: 30s
+    max_idle_conns: 200
+    max_conns_per_host: 100
+    idle_conn_timeout: 90s
+
 rate_limit:
   requests_per_second: 1000
   requests_per_minute: 30000
@@ -100,4 +122,4 @@ pricing:
   registry_endpoint: "http://localhost:8000/internal/pricing-registry"
   refresh_interval: 5m
   http_timeout: 10s
-  fallback_to_yaml: true  # Phase C: YAML is authoritative; registry runs in shadow
+  fallback_to_yaml: false  # Phase D: HTTP registry is authoritative
