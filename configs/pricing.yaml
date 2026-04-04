@@ -1,19 +1,15 @@
-# Preto.ai — Model Pricing Table
-# Last Updated: March 15, 2026
-# Sources: OpenAI pricing page, Anthropic pricing page, NVIDIA build.nvidia.com
-# Sync strategy: LiteLLM model_prices_and_context_window.json (MIT) as baseline,
-#                manual overrides for accuracy, reviewed monthly.
+# ╔══════════════════════════════════════════════════════════════════════╗
+# ║  TOMBSTONE — this file is NO LONGER READ by the proxy (Phase D)     ║
+# ║                                                                      ║
+# ║  Pricing data is now served dynamically by preto-api:               ║
+# ║    GET /internal/pricing-registry                                    ║
+# ║  Synced from LiteLLM model_prices_and_context_window.json daily.    ║
+# ║                                                                      ║
+# ║  Recommendation config (tiers, downgrade paths, equivalences) →     ║
+# ║    configs/recommendation_config.yaml                                ║
+# ╚══════════════════════════════════════════════════════════════════════╝
 #
-# All prices are per 1K tokens (to match existing proxy cost calculation formula).
-# To convert from "per 1M tokens" (how providers publish): divide by 1000.
-#
-# Pricing tiers:
-#   - Standard: default API pricing
-#   - Cached input: when prompt caching is used (provider-specific)
-#   - Batch: 50% discount on async batch API (both providers)
-#
-# Note: This file replaces the Phase 1 pricing table in preto-proxy-requirements.md
-# Section 3.6 (FR-3.6.4) which only had GPT-4 era models.
+# Original file preserved below for historical reference.
 
 providers:
   openai:
