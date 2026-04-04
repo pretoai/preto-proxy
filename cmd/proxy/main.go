@@ -127,15 +127,10 @@ func run() error {
 	// Initialize plan limits checker
 	planLimitsChecker := planlimits.NewChecker(redisClient, logger)
 
-	// Load YAML pricing table (legacy — authoritative during Phase C shadow mode)
-	yamlPricingTable, err := pricing.LoadFromFile("configs/pricing.yaml")
-	if err != nil {
-		return fmt.Errorf("failed to load pricing: %w", err)
-	}
-	yamlPricingTable.SetMetrics(metrics)
-	logger.Info("pricing table loaded from YAML (legacy)")
-
-	// Initialize HTTP-backed pricing registry (new — shadow during Phase C)
+	// Phase D: HTTP registry is the authoritative pricing source.
+	// Pricing data is synced from LiteLLM into PostgreSQL by preto-api and served
+	// at /internal/pricing-registry. The proxy loads it at startup and refreshes
+	// every 5 minutes in the background.
 	registryTable := pricing.NewPricingTable(logger, metrics)
 	registryLoader := pricing.NewRegistryLoader(
 		pricing.RegistryLoaderConfig{
@@ -147,10 +142,11 @@ func run() error {
 		logger,
 	)
 
-	// Start the registry loader. Non-fatal: if the API is unreachable at boot
-	// the proxy falls back to the YAML table transparently.
 	if err := registryLoader.Start(ctx); err != nil {
-		logger.Warn("pricing registry unavailable at startup, using YAML fallback",
+		// Non-fatal: registry may be unavailable right after a cold deploy.
+		// The proxy starts with an empty table and retries in the background.
+		logger.Warn("pricing registry unavailable at startup — costs will be $0 until first successful refresh",
+			zap.String("endpoint", cfg.Pricing.RegistryEndpoint),
 			zap.Error(err),
 		)
 	} else {
@@ -159,16 +155,8 @@ func run() error {
 		)
 	}
 
-	// Phase C shadow mode: YAML is authoritative; registry runs in parallel.
-	// To switch to Phase D (registry-only), set cfg.Pricing.FallbackToYAML = false.
-	var activePricingTable pricing.CostCalculatorBackend
-	if cfg.Pricing.FallbackToYAML {
-		activePricingTable = pricing.NewShadowCalculator(yamlPricingTable, registryTable, metrics, logger)
-		logger.Info("pricing: shadow mode active (YAML authoritative, registry in shadow)")
-	} else {
-		activePricingTable = registryTable
-		logger.Info("pricing: registry mode active (HTTP registry authoritative)")
-	}
+	activePricingTable := pricing.CostCalculatorBackend(registryTable)
+	logger.Info("pricing: registry mode active (HTTP registry authoritative)")
 
 	// Initialize async logging pipeline
 	loggingPipeline := logging.NewPipeline(
@@ -211,6 +199,22 @@ func run() error {
 	}
 	registry.Register(nvidiaProvider)
 	logger.Info("registered provider", zap.String("provider", "nvidia"))
+
+	// Register Gemini native API provider
+	geminiProvider, err := proxy.NewGeminiProvider(cfg.Proxy.Gemini.BaseURL, cfg.Proxy.Gemini)
+	if err != nil {
+		return fmt.Errorf("failed to create gemini provider: %w", err)
+	}
+	registry.Register(geminiProvider)
+	logger.Info("registered provider", zap.String("provider", "gemini"))
+
+	// Register Gemini OpenAI-compatible provider
+	geminiOpenAIProvider, err := proxy.NewGeminiOpenAIProvider(cfg.Proxy.GeminiOpenAI.BaseURL, cfg.Proxy.GeminiOpenAI)
+	if err != nil {
+		return fmt.Errorf("failed to create gemini-openai provider: %w", err)
+	}
+	registry.Register(geminiOpenAIProvider)
+	logger.Info("registered provider", zap.String("provider", "gemini-openai"))
 
 	// Register ElevenLabs TTS provider
 	elevenlabsProvider, err := proxy.NewElevenLabsProvider(cfg.Proxy.ElevenLabs.BaseURL, cfg.Proxy.ElevenLabs)

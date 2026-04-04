@@ -8,19 +8,21 @@ import (
 // TokenUsage represents extracted token counts from a provider response
 // This is defined here to avoid circular dependency with logging package
 type TokenUsage struct {
-	InputTokens  uint32
-	OutputTokens uint32
-	TotalTokens  uint32
-	Model        string
+	InputTokens    uint32
+	OutputTokens   uint32
+	TotalTokens    uint32
+	ThinkingTokens uint32 // Gemini thinking/reasoning tokens (billed at output rate, included in OutputTokens)
+	Model          string
 }
 
 // StreamTokenAccumulator tracks token usage across streaming chunks
 type StreamTokenAccumulator struct {
-	InputTokens  uint32
-	OutputTokens uint32
-	Model        string
-	Complete     bool
-	Error        *StreamError
+	InputTokens    uint32
+	OutputTokens   uint32
+	ThinkingTokens uint32 // Gemini thinking tokens tracked from final stream chunk
+	Model          string
+	Complete       bool
+	Error          *StreamError
 }
 
 // StreamError represents an error that occurred during streaming
@@ -70,6 +72,13 @@ type Provider interface {
 
 	// Model normalization
 	NormalizeModelName(model string) string
+}
+
+// PathStreamDetector is an optional interface for providers where streaming is
+// signaled by the URL path rather than the request body (e.g., Gemini native API
+// uses :streamGenerateContent in the path, not "stream": true in the body).
+type PathStreamDetector interface {
+	IsStreamingPath(path string) bool
 }
 
 // CharacterBillingProvider is an optional interface for providers that bill

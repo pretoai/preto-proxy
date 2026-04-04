@@ -66,6 +66,22 @@ func NewRouter(deps *RouterDeps) http.Handler {
 		r.HandleFunc("/*", deps.ProxyHandler.ServeHTTP)
 	})
 
+	// Gemini native API routes (generativelanguage.googleapis.com/v1beta/*)
+	r.Route("/v1/gemini", func(r chi.Router) {
+		r.Use(deps.AuthMiddleware.Middleware)
+		r.Use(deps.RateLimiter.Middleware)
+
+		r.HandleFunc("/*", deps.ProxyHandler.ServeHTTP)
+	})
+
+	// Gemini OpenAI-compatible routes (generativelanguage.googleapis.com/v1beta/openai/*)
+	r.Route("/v1/gemini-openai", func(r chi.Router) {
+		r.Use(deps.AuthMiddleware.Middleware)
+		r.Use(deps.RateLimiter.Middleware)
+
+		r.HandleFunc("/*", deps.ProxyHandler.ServeHTTP)
+	})
+
 	return r
 }
 

@@ -112,6 +112,7 @@ func CreateLogEntry(metadata *RequestMetadata) *models.RequestLog {
 		InputCharacters:       metadata.InputCharacters,
 		AgentRunID:            metadata.AgentRunID,
 		ContextUtilizationPct: metadata.ContextUtilizationPct,
+		ThinkingTokens:        metadata.ThinkingTokens,
 		CreatedAt:             metadata.ResponseTimestamp,
 	}
 }

@@ -90,11 +90,24 @@ type RedisConfig struct {
 }
 
 type ProxyConfig struct {
-	OpenAI     OpenAIConfig     `mapstructure:"openai"`
-	Anthropic  AnthropicConfig  `mapstructure:"anthropic"`
-	Nvidia     NvidiaConfig     `mapstructure:"nvidia"`
-	ElevenLabs ElevenLabsConfig `mapstructure:"elevenlabs"`
-	Deepgram   DeepgramConfig   `mapstructure:"deepgram"`
+	OpenAI       OpenAIConfig     `mapstructure:"openai"`
+	Anthropic    AnthropicConfig  `mapstructure:"anthropic"`
+	Nvidia       NvidiaConfig     `mapstructure:"nvidia"`
+	ElevenLabs   ElevenLabsConfig `mapstructure:"elevenlabs"`
+	Deepgram     DeepgramConfig   `mapstructure:"deepgram"`
+	Gemini       GeminiConfig     `mapstructure:"gemini"`
+	GeminiOpenAI GeminiConfig     `mapstructure:"gemini_openai"`
+}
+
+// GeminiConfig holds configuration for Google Gemini providers.
+// Used for both the native API (/v1/gemini/*) and the OpenAI-compatible
+// endpoint (/v1/gemini-openai/*).
+type GeminiConfig struct {
+	BaseURL         string        `mapstructure:"base_url"`
+	Timeout         TimeoutConfig `mapstructure:"timeout"`
+	MaxIdleConns    int           `mapstructure:"max_idle_conns"`
+	MaxConnsPerHost int           `mapstructure:"max_conns_per_host"`
+	IdleConnTimeout time.Duration `mapstructure:"idle_conn_timeout"`
 }
 
 // NvidiaConfig holds configuration for the NVIDIA NIM provider.

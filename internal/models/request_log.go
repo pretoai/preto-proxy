@@ -82,5 +82,8 @@ type RequestLog struct {
 	// Phase 2: Context window utilization
 	ContextUtilizationPct float32
 
+	// Gemini thinking tokens (tracked separately; already included in CompletionTokens)
+	ThinkingTokens int
+
 	CreatedAt time.Time
 }
