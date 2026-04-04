@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,14 +60,10 @@ func TestGemini_RewritePath(t *testing.T) {
 			expected: "/v1beta/models/gemini-2.5-flash:generateContent",
 		},
 		{
-			name:     "streamGenerateContent appends ?alt=sse",
+			// alt=sse is no longer added by RewritePath — it's injected via ModifyUpstreamQuery
+			name:     "streamGenerateContent returns clean path (no ?alt=sse)",
 			input:    "/v1/gemini/models/gemini-2.5-flash:streamGenerateContent",
-			expected: "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
-		},
-		{
-			name:     "streamGenerateContent already has alt=sse",
-			input:    "/v1/gemini/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
-			expected: "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+			expected: "/v1beta/models/gemini-2.5-flash:streamGenerateContent",
 		},
 		{
 			name:     "countTokens",
@@ -248,6 +245,56 @@ func TestGemini_ExtractCompletionContent(t *testing.T) {
 func TestGeminiOpenAI_Name(t *testing.T) {
 	p := newTestGeminiOpenAIProvider(t)
 	assert.Equal(t, "gemini-openai", p.Name())
+}
+
+// TestGemini_StoredKeyProviderName verifies keys are looked up under "google".
+func TestGemini_StoredKeyProviderName(t *testing.T) {
+	p := newTestGeminiProvider(t)
+	var _ StoredKeyProvider = p // compile-time interface check
+	assert.Equal(t, "google", p.StoredKeyProviderName())
+}
+
+// TestGeminiOpenAI_StoredKeyProviderName verifies the OpenAI-compat variant also uses "google".
+func TestGeminiOpenAI_StoredKeyProviderName(t *testing.T) {
+	p := newTestGeminiOpenAIProvider(t)
+	var _ StoredKeyProvider = p // compile-time interface check
+	assert.Equal(t, "google", p.StoredKeyProviderName())
+}
+
+// TestGemini_ModifyUpstreamQuery verifies alt=sse is injected for streaming paths.
+func TestGemini_ModifyUpstreamQuery(t *testing.T) {
+	p := newTestGeminiProvider(t)
+	var _ UpstreamQueryModifier = p // compile-time interface check
+
+	// Streaming path: must add alt=sse
+	q := p.ModifyUpstreamQuery("/v1beta/models/gemini-2.5-flash:streamGenerateContent", url.Values{})
+	assert.Equal(t, "sse", q.Get("alt"))
+
+	// Non-streaming path: must not add alt
+	q2 := p.ModifyUpstreamQuery("/v1beta/models/gemini-2.5-flash:generateContent", url.Values{})
+	assert.Empty(t, q2.Get("alt"))
+
+	// Preserves existing query params alongside alt=sse
+	existing := url.Values{"key": []string{"val"}}
+	q3 := p.ModifyUpstreamQuery("/v1beta/models/gemini-2.5-flash:streamGenerateContent", existing)
+	assert.Equal(t, "sse", q3.Get("alt"))
+	assert.Equal(t, "val", q3.Get("key"))
+
+	// Handles nil query (creates new Values)
+	q4 := p.ModifyUpstreamQuery("/v1beta/models/gemini-2.5-flash:streamGenerateContent", nil)
+	assert.Equal(t, "sse", q4.Get("alt"))
+}
+
+// TestGemini_IsUtilityPath verifies countTokens and model listing are utility paths.
+func TestGemini_IsUtilityPath(t *testing.T) {
+	p := newTestGeminiProvider(t)
+	var _ UtilityEndpoint = p // compile-time interface check
+
+	assert.True(t, p.IsUtilityPath("/v1/gemini/models/gemini-2.5-flash:countTokens"))
+	assert.True(t, p.IsUtilityPath("/v1/gemini/models"))
+	assert.False(t, p.IsUtilityPath("/v1/gemini/models/gemini-2.5-flash:generateContent"))
+	assert.False(t, p.IsUtilityPath("/v1/gemini/models/gemini-2.5-flash:streamGenerateContent"))
+	assert.False(t, p.IsUtilityPath("/v1/gemini/batches"))
 }
 
 // TestGeminiOpenAI_RewritePath rewrites from /v1/gemini-openai to /v1beta/openai.

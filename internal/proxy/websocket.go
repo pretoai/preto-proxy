@@ -161,7 +161,11 @@ func resolveWebSocketAuthKey(r *http.Request, provider Provider, ctx *models.Wor
 		return "", fmt.Errorf("no provider key for %s", provider.Name())
 	}
 
-	key := ctx.ProviderKeys[provider.Name()]
+	keyName := provider.Name()
+	if skp, ok := provider.(StoredKeyProvider); ok {
+		keyName = skp.StoredKeyProviderName()
+	}
+	key := ctx.ProviderKeys[keyName]
 	if key == "" {
 		key = ctx.ProviderKey // legacy fallback
 	}

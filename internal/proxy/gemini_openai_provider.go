@@ -55,5 +55,10 @@ func (p *GeminiOpenAIProvider) RewritePath(proxyPath string) string {
 	return strings.Replace(proxyPath, "/v1/gemini-openai", "/v1beta/openai", 1)
 }
 
-// ensure GeminiOpenAIProvider satisfies Provider at compile time
-var _ Provider = (*GeminiOpenAIProvider)(nil)
+// StoredKeyProviderName implements StoredKeyProvider. All Google Gemini variants
+// store their keys under "google" in the preto-api enum and web UI dropdown.
+func (p *GeminiOpenAIProvider) StoredKeyProviderName() string { return "google" }
+
+// ensure GeminiOpenAIProvider satisfies all implemented interfaces at compile time
+var _ Provider          = (*GeminiOpenAIProvider)(nil)
+var _ StoredKeyProvider = (*GeminiOpenAIProvider)(nil)

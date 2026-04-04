@@ -31,6 +31,11 @@ func main() {
 	// Embeddings endpoint
 	r.Post("/v1/embeddings", handleEmbeddings)
 
+	// Gemini native API endpoints
+	r.Post("/v1beta/models/{model}:generateContent", handleGeminiGenerate)
+	r.Post("/v1beta/models/{model}:streamGenerateContent", handleGeminiStream)
+	r.Post("/v1beta/models/{model}:countTokens", handleGeminiCountTokens)
+
 	addr := fmt.Sprintf(":%s", port)
 	fmt.Printf("Mock OpenAI server listening on %s\n", addr)
 	http.ListenAndServe(addr, r)
@@ -159,6 +164,94 @@ func handleStreamingResponse(w http.ResponseWriter, req map[string]interface{}) 
 
 	fmt.Fprintf(w, "data: [DONE]\n\n")
 	flusher.Flush()
+}
+
+func handleGeminiGenerate(w http.ResponseWriter, r *http.Request) {
+	model := chi.URLParam(r, "model")
+	if model == "" {
+		model = "gemini-2.5-flash"
+	}
+
+	response := map[string]interface{}{
+		"candidates": []map[string]interface{}{
+			{
+				"content": map[string]interface{}{
+					"parts": []map[string]interface{}{{"text": "Mock response"}},
+					"role":  "model",
+				},
+				"finishReason": "STOP",
+			},
+		},
+		"usageMetadata": map[string]interface{}{
+			"promptTokenCount":     10,
+			"candidatesTokenCount": 5,
+			"totalTokenCount":      15,
+		},
+		"modelVersion": model,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}
+
+func handleGeminiStream(w http.ResponseWriter, r *http.Request) {
+	model := chi.URLParam(r, "model")
+	if model == "" {
+		model = "gemini-2.5-flash"
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+
+	words := []string{"Mock ", "response"}
+
+	for i, word := range words {
+		isLast := i == len(words)-1
+
+		var finishReason interface{}
+		if isLast {
+			finishReason = "STOP"
+		}
+
+		chunk := map[string]interface{}{
+			"candidates": []map[string]interface{}{
+				{
+					"content": map[string]interface{}{
+						"parts": []map[string]interface{}{{"text": word}},
+						"role":  "model",
+					},
+					"finishReason": finishReason,
+				},
+			},
+			"modelVersion": model,
+		}
+
+		if isLast {
+			chunk["usageMetadata"] = map[string]interface{}{
+				"promptTokenCount":     10,
+				"candidatesTokenCount": 5,
+				"totalTokenCount":      15,
+			}
+		}
+
+		data, _ := json.Marshal(chunk)
+		fmt.Fprintf(w, "data: %s\n\n", data)
+		flusher.Flush()
+		time.Sleep(20 * time.Millisecond)
+	}
+	// No [DONE] sentinel — Gemini streams close naturally
+}
+
+func handleGeminiCountTokens(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{"totalTokens": 15})
 }
 
 func handleEmbeddings(w http.ResponseWriter, r *http.Request) {

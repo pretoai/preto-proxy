@@ -107,6 +107,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Check plan limits (never blocks, just controls logging)
 	shouldLog := h.planLimits.CheckPlanLimit(r.Context(), workspaceCtx)
 
+	// Utility endpoints (countTokens, model listing) are proxied but not logged
+	// to ClickHouse and not counted against plan limits.
+	if ue, ok := provider.(UtilityEndpoint); ok && ue.IsUtilityPath(r.URL.Path) {
+		shouldLog = false
+	}
+
 	// Add Preto headers to response
 	AddProxyHeaders(w, requestID)
 
@@ -250,13 +256,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Construct upstream URL from provider's base + rewritten path
+	// Construct upstream URL from provider's base + rewritten path.
+	// Use UpstreamQueryModifier (if implemented) to inject provider-specific
+	// query params (e.g., alt=sse for Gemini streaming) rather than embedding
+	// them in the path string, which causes url.URL to encode "?" as "%3F".
 	upstreamPath := provider.RewritePath(r.URL.Path)
+	params := r.URL.Query()
+	if qmod, ok := provider.(UpstreamQueryModifier); ok {
+		params = qmod.ModifyUpstreamQuery(upstreamPath, params)
+	}
 	targetURL := &url.URL{
 		Scheme:   provider.BaseURL().Scheme,
 		Host:     provider.BaseURL().Host,
 		Path:     upstreamPath,
-		RawQuery: r.URL.RawQuery,
+		RawQuery: params.Encode(),
 	}
 
 	// Create upstream request

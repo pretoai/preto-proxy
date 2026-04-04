@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -79,14 +78,38 @@ func (p *GeminiProvider) HTTPClient() *http.Client { return p.httpClient }
 // RewritePath rewrites the Preto proxy path to the upstream Gemini API path.
 //
 // Strips the /v1/gemini prefix and prepends /v1beta.
-// For streamGenerateContent paths, appends ?alt=sse if not already present.
+// Note: alt=sse for streaming is injected via ModifyUpstreamQuery, not here,
+// to avoid Go's url.URL encoding "?" in the Path field to "%3F".
 func (p *GeminiProvider) RewritePath(proxyPath string) string {
 	path := strings.TrimPrefix(proxyPath, "/v1/gemini")
-	upstreamPath := "/v1beta" + path
-	if strings.Contains(upstreamPath, ":streamGenerateContent") && !strings.Contains(upstreamPath, "alt=sse") {
-		upstreamPath += "?alt=sse"
+	return "/v1beta" + path
+}
+
+// StoredKeyProviderName implements StoredKeyProvider. Keys for all Google Gemini
+// variants are stored under "google" in the preto-api ProviderKeyType enum and
+// the preto-web settings dropdown, regardless of routing name ("gemini" or "gemini-openai").
+func (p *GeminiProvider) StoredKeyProviderName() string { return "google" }
+
+// ModifyUpstreamQuery implements UpstreamQueryModifier. Appends alt=sse to the
+// upstream query parameters for streamGenerateContent paths. This is done here
+// rather than in RewritePath to avoid Go's url.URL encoding "?" to "%3F" in Path.
+func (p *GeminiProvider) ModifyUpstreamQuery(upstreamPath string, query url.Values) url.Values {
+	if strings.Contains(upstreamPath, ":streamGenerateContent") {
+		if query == nil {
+			query = url.Values{}
+		}
+		query.Set("alt", "sse")
 	}
-	return upstreamPath
+	return query
+}
+
+// IsUtilityPath implements UtilityEndpoint. Returns true for Gemini paths that
+// should be proxied but not logged to ClickHouse or counted against plan limits:
+//   - :countTokens — token counting helper, no generation
+//   - /models (list, no action suffix) — model discovery
+func (p *GeminiProvider) IsUtilityPath(path string) bool {
+	return strings.Contains(path, ":countTokens") ||
+		strings.HasSuffix(path, "/models")
 }
 
 // AuthHeaderName returns the auth header for Gemini native API.
@@ -346,9 +369,9 @@ type geminiUsageMetadata struct {
 	ThoughtsTokenCount   uint32 `json:"thoughtsTokenCount"`
 }
 
-// ensure GeminiProvider satisfies optional interfaces at compile time
-var _ PathStreamDetector = (*GeminiProvider)(nil)
-var _ Provider = (*GeminiProvider)(nil)
-
-// Silence "unused" complaints for helper variable
-var _ = bytes.NewReader
+// ensure GeminiProvider satisfies all interfaces at compile time
+var _ PathStreamDetector    = (*GeminiProvider)(nil)
+var _ StoredKeyProvider     = (*GeminiProvider)(nil)
+var _ UpstreamQueryModifier = (*GeminiProvider)(nil)
+var _ UtilityEndpoint       = (*GeminiProvider)(nil)
+var _ Provider              = (*GeminiProvider)(nil)

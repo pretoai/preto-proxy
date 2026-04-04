@@ -5,6 +5,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/preto-ai/preto-proxy/internal/models"
 )
 
@@ -375,4 +378,66 @@ func TestHeaderSanitizer_SecurityIsolation(t *testing.T) {
 			t.Error("Authorization header should have been injected with stored key")
 		}
 	})
+}
+
+// TestHeaderSanitizer_GeminiStoredKeyLookup verifies that the sanitizer finds the
+// Gemini key stored under "google" rather than "gemini".
+func TestHeaderSanitizer_GeminiStoredKeyLookup(t *testing.T) {
+	p := newTestGeminiProvider(t)
+	sanitizer := NewHeaderSanitizer(p)
+
+	req := httptest.NewRequest("POST", "/v1/gemini/models/gemini-2.5-flash:generateContent", nil)
+	req.Header.Set("Content-Type", "application/json")
+
+	// Key stored under "google", NOT "gemini"
+	workspaceCtx := &models.WorkspaceContext{
+		HasProviderKey: true,
+		ProviderKeys:   map[string]string{"google": "AIzaSy-real-google-key"},
+	}
+
+	authMode, err := sanitizer.SanitizeAndInject(req, workspaceCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "stored-key", authMode)
+	assert.Equal(t, "AIzaSy-real-google-key", req.Header.Get("X-Goog-Api-Key"))
+}
+
+// TestHeaderSanitizer_GeminiOpenAIStoredKeyLookup verifies the OpenAI-compat variant
+// also finds the key stored under "google" and injects it as a Bearer token.
+func TestHeaderSanitizer_GeminiOpenAIStoredKeyLookup(t *testing.T) {
+	p := newTestGeminiOpenAIProvider(t)
+	sanitizer := NewHeaderSanitizer(p)
+
+	req := httptest.NewRequest("POST", "/v1/gemini-openai/chat/completions", nil)
+	req.Header.Set("Content-Type", "application/json")
+
+	workspaceCtx := &models.WorkspaceContext{
+		HasProviderKey: true,
+		ProviderKeys:   map[string]string{"google": "AIzaSy-real-google-key"},
+	}
+
+	authMode, err := sanitizer.SanitizeAndInject(req, workspaceCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "stored-key", authMode)
+	// GeminiOpenAI inherits OpenAI's Bearer auth
+	assert.Equal(t, "Bearer AIzaSy-real-google-key", req.Header.Get("Authorization"))
+}
+
+// TestHeaderSanitizer_GeminiPassThroughStripsOtherAuth verifies that in pass-through
+// mode, other auth headers (Authorization) are stripped when the customer sends x-goog-api-key.
+func TestHeaderSanitizer_GeminiPassThroughStripsOtherAuth(t *testing.T) {
+	p := newTestGeminiProvider(t)
+	sanitizer := NewHeaderSanitizer(p)
+
+	req := httptest.NewRequest("POST", "/v1/gemini/models/gemini-2.5-flash:generateContent", nil)
+	req.Header.Set("X-Goog-Api-Key", "AIzaSy-customer-key")
+	req.Header.Set("Authorization", "Bearer should-be-stripped")
+	req.Header.Set("Content-Type", "application/json")
+
+	workspaceCtx := &models.WorkspaceContext{HasProviderKey: false}
+
+	authMode, err := sanitizer.SanitizeAndInject(req, workspaceCtx)
+	require.NoError(t, err)
+	assert.Equal(t, "pass-through", authMode)
+	assert.Equal(t, "AIzaSy-customer-key", req.Header.Get("X-Goog-Api-Key"))
+	assert.Empty(t, req.Header.Get("Authorization"))
 }

@@ -53,13 +53,20 @@ func (h *Handler) HandleStreaming(
 		}
 	}
 
-	// Construct upstream URL
+	// Construct upstream URL. Use UpstreamQueryModifier (if implemented) to inject
+	// provider-specific query params (e.g., alt=sse for Gemini streaming) via
+	// url.Values rather than embedding them in the path string, which would cause
+	// url.URL to encode "?" as "%3F".
 	upstreamPath := provider.RewritePath(r.URL.Path)
+	params := r.URL.Query()
+	if qmod, ok := provider.(UpstreamQueryModifier); ok {
+		params = qmod.ModifyUpstreamQuery(upstreamPath, params)
+	}
 	targetURL := &url.URL{
 		Scheme:   provider.BaseURL().Scheme,
 		Host:     provider.BaseURL().Host,
 		Path:     upstreamPath,
-		RawQuery: r.URL.RawQuery,
+		RawQuery: params.Encode(),
 	}
 
 	// Create upstream request with modified body

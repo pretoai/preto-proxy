@@ -88,3 +88,26 @@ type CharacterBillingProvider interface {
 	ExtractCharacterCount(reqBody []byte) int
 	BillingDimension() string // "characters"
 }
+
+// StoredKeyProvider is an optional interface for providers whose keys are stored
+// in the database under a different name than their routing Name().
+// Gemini providers route as "gemini"/"gemini-openai" but keys are stored as "google"
+// in the preto-api ProviderKeyType enum and the preto-web settings dropdown.
+type StoredKeyProvider interface {
+	StoredKeyProviderName() string
+}
+
+// UpstreamQueryModifier is an optional interface for providers that need to inject
+// or modify query parameters on upstream requests beyond what the client sent.
+// Use this instead of embedding query strings in the path string returned by
+// RewritePath — Go's url.URL encodes "?" in Path to "%3F", breaking the URL.
+type UpstreamQueryModifier interface {
+	ModifyUpstreamQuery(upstreamPath string, query url.Values) url.Values
+}
+
+// UtilityEndpoint is an optional interface for providers with utility paths
+// (e.g., token counting, model listing) that should be proxied but not logged
+// to ClickHouse and not counted against plan limits.
+type UtilityEndpoint interface {
+	IsUtilityPath(path string) bool
+}

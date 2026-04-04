@@ -51,8 +51,14 @@ func (s *HeaderSanitizer) SanitizeAndInject(
 			return "", fmt.Errorf("no provider key available for %s", s.provider.Name())
 		}
 
-		// Look up the key for this specific provider
-		providerKey := workspaceCtx.ProviderKeys[s.provider.Name()]
+		// Look up the key for this specific provider.
+		// Some providers (Gemini) store their key under a different name than
+		// their routing Name() — use StoredKeyProvider interface when available.
+		keyName := s.provider.Name()
+		if skp, ok := s.provider.(StoredKeyProvider); ok {
+			keyName = skp.StoredKeyProviderName()
+		}
+		providerKey := workspaceCtx.ProviderKeys[keyName]
 		if providerKey == "" {
 			// Fall back to legacy field (OpenAI only)
 			providerKey = workspaceCtx.ProviderKey
@@ -99,6 +105,7 @@ func (s *HeaderSanitizer) stripIrrelevantAuthHeaders(req *http.Request, keepHead
 		"api-key",
 		"x-auth-token",
 		"xi-api-key",
+		"x-goog-api-key", // Google Gemini native API key header
 	}
 
 	keepHeaderLower := strings.ToLower(keepHeader)
@@ -118,6 +125,7 @@ func (s *HeaderSanitizer) stripAllAuthHeaders(req *http.Request) {
 		"api-key",
 		"x-auth-token",
 		"xi-api-key",
+		"x-goog-api-key", // Google Gemini native API key header
 	}
 
 	for _, header := range authHeaders {
