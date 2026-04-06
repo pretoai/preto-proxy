@@ -123,3 +123,14 @@ pricing:
   refresh_interval: 5m
   http_timeout: 10s
   fallback_to_yaml: false  # Phase D: HTTP registry is authoritative
+
+# Phase 3.1: PII masking via Presidio — served by preto-api internal endpoints.
+# Set PII_SCAN_ENDPOINT env var to enable; leave empty to disable PII client.
+pii:
+  scan_endpoint: ""         # Set via PII_SCAN_ENDPOINT or override in config.dev.yaml
+  document_endpoint: ""     # Set via PII_DOCUMENT_ENDPOINT
+  health_endpoint: ""       # Set via PII_HEALTH_ENDPOINT
+  timeout: 5s
+  failure_threshold: 10
+  window_duration: 60s
+  open_duration: 5m

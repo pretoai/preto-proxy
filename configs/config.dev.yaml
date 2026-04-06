@@ -13,3 +13,9 @@ proxy:
     base_url: https://openai-mock.mock.beeceptor.com  # Beeceptor mock for development
   nvidia:
     base_url: https://integrate.api.nvidia.com/v1  # No dev mock — calls real NVIDIA NIM
+
+# Phase 3.1: PII masking endpoints — preto-api running locally
+pii:
+  scan_endpoint: "http://localhost:8000/internal/pii/scan-and-mask"
+  document_endpoint: "http://localhost:8000/internal/pii/extract-and-mask"
+  health_endpoint: "http://localhost:8000/internal/pii/health"
