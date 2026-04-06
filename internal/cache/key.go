@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 )
 
 // cacheKeyInput is the canonical structure used for hashing
@@ -16,13 +17,17 @@ type cacheKeyInput struct {
 }
 
 // GenerateKey creates a deterministic SHA-256 cache key from request parameters.
-// Key = SHA-256(canonical_json(model, messages, temperature, max_tokens))
-func GenerateKey(body []byte) string {
+// Key = cache:{workspaceID}:SHA-256(canonical_json(model, messages, temperature, max_tokens))
+// Including workspaceID prevents cross-tenant cache hits (BR-NEW-62) and enables
+// per-workspace cache flush via SCAN cache:{workspaceID}:*.
+func GenerateKey(workspaceID int64, body []byte) string {
+	wsIDStr := strconv.FormatInt(workspaceID, 10)
+
 	var parsed map[string]interface{}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		// Fallback to raw body hash
 		hash := sha256.Sum256(body)
-		return fmt.Sprintf("cache:%x", hash)
+		return fmt.Sprintf("cache:%s:%x", wsIDStr, hash)
 	}
 
 	input := cacheKeyInput{
@@ -35,11 +40,11 @@ func GenerateKey(body []byte) string {
 	canonical, err := marshalCanonical(input)
 	if err != nil {
 		hash := sha256.Sum256(body)
-		return fmt.Sprintf("cache:%x", hash)
+		return fmt.Sprintf("cache:%s:%x", wsIDStr, hash)
 	}
 
 	hash := sha256.Sum256(canonical)
-	return fmt.Sprintf("cache:%x", hash)
+	return fmt.Sprintf("cache:%s:%x", wsIDStr, hash)
 }
 
 func marshalCanonical(v interface{}) ([]byte, error) {

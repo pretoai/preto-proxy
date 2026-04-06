@@ -32,6 +32,20 @@ type cachedWorkspace struct {
 	GuardrailsEnabled         bool
 	PIIMaskingTemplate        string
 	DocumentPIIMaskingEnabled bool
+	// Budget / timezone
+	BudgetEnforcementMode string
+	MonthlyCostLimitUSD   float64
+	Timezone              string
+	// Content safety
+	GuardrailsToxicityEnabled  bool
+	GuardrailsInjectionEnabled bool
+	GuardrailsMode             string
+	BlockedTopics              []string
+	// Routing
+	RoutingEnabled             bool
+	RoutingDryRun              bool
+	RoutingDryRunOverride      bool
+	RoutingConfidenceThreshold float64
 }
 
 // KeyStore handles API key validation and caching
@@ -69,14 +83,25 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 		var cw cachedWorkspace
 		if err := json.Unmarshal([]byte(cached), &cw); err == nil {
 			workspaceCtx := &models.WorkspaceContext{
-				WorkspaceID:               cw.WorkspaceID,
-				APIKeyID:                  cw.APIKeyID,
-				PromptLoggingEnabled:      cw.PromptLoggingEnabled,
-				PlanLimit:                 cw.PlanLimit,
-				HasProviderKey:            cw.HasProviderKey,
-				GuardrailsEnabled:         cw.GuardrailsEnabled,
-				PIIMaskingTemplate:        cw.PIIMaskingTemplate,
-				DocumentPIIMaskingEnabled: cw.DocumentPIIMaskingEnabled,
+				WorkspaceID:                cw.WorkspaceID,
+				APIKeyID:                   cw.APIKeyID,
+				PromptLoggingEnabled:       cw.PromptLoggingEnabled,
+				PlanLimit:                  cw.PlanLimit,
+				HasProviderKey:             cw.HasProviderKey,
+				GuardrailsEnabled:          cw.GuardrailsEnabled,
+				PIIMaskingTemplate:         cw.PIIMaskingTemplate,
+				DocumentPIIMaskingEnabled:  cw.DocumentPIIMaskingEnabled,
+				BudgetEnforcementMode:      cw.BudgetEnforcementMode,
+				MonthlyCostLimitUSD:        cw.MonthlyCostLimitUSD,
+				Timezone:                   cw.Timezone,
+				GuardrailsToxicityEnabled:  cw.GuardrailsToxicityEnabled,
+				GuardrailsInjectionEnabled: cw.GuardrailsInjectionEnabled,
+				GuardrailsMode:             cw.GuardrailsMode,
+				BlockedTopics:              cw.BlockedTopics,
+				RoutingEnabled:             cw.RoutingEnabled,
+				RoutingDryRun:              cw.RoutingDryRun,
+				RoutingDryRunOverride:      cw.RoutingDryRunOverride,
+				RoutingConfidenceThreshold: cw.RoutingConfidenceThreshold,
 			}
 			// Decrypt cached provider keys
 			if len(cw.EncryptedKeys) > 0 {
@@ -88,6 +113,9 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 				}
 				if key, ok := workspaceCtx.ProviderKeys["openai"]; ok {
 					workspaceCtx.ProviderKey = key
+					if workspaceCtx.GuardrailsToxicityEnabled {
+						workspaceCtx.OpenAIKeyForGuardrails = key
+					}
 				}
 			}
 			// Always read current spend fresh — cache TTL would make it stale
@@ -109,6 +137,21 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 		guardrailsEnabled         bool
 		piiMaskingTemplate        string
 		documentPIIMaskingEnabled bool
+		// Budget / timezone
+		budgetEnforcementMode string
+		monthlySpendCap       float64
+		timezone              string
+		// Content safety
+		toxicityEnabled   bool
+		injectionEnabled  bool
+		guardrailMode     string
+		blockedTopicsJSON []byte
+		// Routing
+		routingEnabled             bool
+		routingDryRun              bool
+		routingDryRunOverride      bool
+		routingEnabledAt           *time.Time
+		routingConfidenceThreshold float64
 	)
 
 	query := `
@@ -116,14 +159,27 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 			ak.id,
 			ak.workspace_id,
 			ak.is_active,
-			COALESCE(w.log_prompts, true)                          AS prompt_logging_enabled,
-			COALESCE(w.monthly_budget, 0)                          AS plan_limit,
-			COALESCE(gc.pii_masking_enabled, false)                AS guardrails_enabled,
-			COALESCE(w.pii_masking_template, 'observe')            AS pii_masking_template,
-			COALESCE(w.document_pii_masking_enabled, false)        AS document_pii_masking_enabled
+			COALESCE(w.log_prompts, true)                                   AS prompt_logging_enabled,
+			COALESCE(w.monthly_budget, 0)                                   AS plan_limit,
+			COALESCE(gc.pii_masking_enabled, false)                         AS guardrails_enabled,
+			COALESCE(w.pii_masking_template, 'observe')                     AS pii_masking_template,
+			COALESCE(w.document_pii_masking_enabled, false)                 AS document_pii_masking_enabled,
+			COALESCE(w.budget_enforcement_mode, 'none')                     AS budget_enforcement_mode,
+			COALESCE(w.monthly_spend_cap, 0)                                AS monthly_spend_cap,
+			COALESCE(w.timezone, 'UTC')                                     AS timezone,
+			COALESCE(gc.toxicity_detection_enabled, false)                  AS toxicity_detection_enabled,
+			COALESCE(gc.injection_detection_enabled, false)                 AS injection_detection_enabled,
+			COALESCE(gc.guardrail_mode, 'observe')                          AS guardrail_mode,
+			gc.blocked_topics                                                AS blocked_topics,
+			COALESCE(rc.enabled, false)                                     AS routing_enabled,
+			COALESCE(rc.dry_run, true)                                      AS routing_dry_run,
+			COALESCE(rc.dry_run_override, true)                             AS routing_dry_run_override,
+			rc.enabled_at                                                   AS routing_enabled_at,
+			COALESCE(rc.confidence_threshold, 0.6)                          AS routing_confidence_threshold
 		FROM preto_api_keys ak
 		LEFT JOIN workspaces w ON w.id = ak.workspace_id
 		LEFT JOIN guardrail_configs gc ON gc.workspace_id = w.id
+		LEFT JOIN routing_configs rc ON rc.workspace_id = w.id
 		WHERE ak.key_hash = $1
 	`
 	err := ks.pg.QueryRow(ctx, query, keyHash).Scan(
@@ -135,6 +191,18 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 		&guardrailsEnabled,
 		&piiMaskingTemplate,
 		&documentPIIMaskingEnabled,
+		&budgetEnforcementMode,
+		&monthlySpendCap,
+		&timezone,
+		&toxicityEnabled,
+		&injectionEnabled,
+		&guardrailMode,
+		&blockedTopicsJSON,
+		&routingEnabled,
+		&routingDryRun,
+		&routingDryRunOverride,
+		&routingEnabledAt,
+		&routingConfidenceThreshold,
 	)
 	if err != nil {
 		ks.logger.Warn("database query failed",
@@ -154,15 +222,48 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 	workspaceCtx.PIIMaskingTemplate = piiMaskingTemplate
 	workspaceCtx.DocumentPIIMaskingEnabled = documentPIIMaskingEnabled
 
+	// Budget / timezone
+	workspaceCtx.BudgetEnforcementMode = budgetEnforcementMode
+	workspaceCtx.MonthlyCostLimitUSD = monthlySpendCap
+	workspaceCtx.Timezone = timezone
+
+	// Content safety
+	workspaceCtx.GuardrailsToxicityEnabled = toxicityEnabled
+	workspaceCtx.GuardrailsInjectionEnabled = injectionEnabled
+	workspaceCtx.GuardrailsMode = guardrailMode
+	if len(blockedTopicsJSON) > 0 {
+		_ = json.Unmarshal(blockedTopicsJSON, &workspaceCtx.BlockedTopics)
+	}
+
+	// Routing
+	workspaceCtx.RoutingEnabled = routingEnabled
+	workspaceCtx.RoutingDryRun = routingDryRun
+	workspaceCtx.RoutingDryRunOverride = routingDryRunOverride
+	if routingEnabledAt != nil {
+		workspaceCtx.RoutingEnabledAt = *routingEnabledAt
+	}
+	workspaceCtx.RoutingConfidenceThreshold = routingConfidenceThreshold
+
 	// Load all active stored provider keys
 	cw := cachedWorkspace{
-		WorkspaceID:               workspaceID,
-		APIKeyID:                  keyID,
-		PromptLoggingEnabled:      promptLoggingEnabled,
-		PlanLimit:                 workspaceCtx.PlanLimit,
-		GuardrailsEnabled:         guardrailsEnabled,
-		PIIMaskingTemplate:        piiMaskingTemplate,
-		DocumentPIIMaskingEnabled: documentPIIMaskingEnabled,
+		WorkspaceID:                workspaceID,
+		APIKeyID:                   keyID,
+		PromptLoggingEnabled:       promptLoggingEnabled,
+		PlanLimit:                  workspaceCtx.PlanLimit,
+		GuardrailsEnabled:          guardrailsEnabled,
+		PIIMaskingTemplate:         piiMaskingTemplate,
+		DocumentPIIMaskingEnabled:  documentPIIMaskingEnabled,
+		BudgetEnforcementMode:      budgetEnforcementMode,
+		MonthlyCostLimitUSD:        monthlySpendCap,
+		Timezone:                   timezone,
+		GuardrailsToxicityEnabled:  toxicityEnabled,
+		GuardrailsInjectionEnabled: injectionEnabled,
+		GuardrailsMode:             guardrailMode,
+		BlockedTopics:              workspaceCtx.BlockedTopics,
+		RoutingEnabled:             routingEnabled,
+		RoutingDryRun:              routingDryRun,
+		RoutingDryRunOverride:      routingDryRunOverride,
+		RoutingConfidenceThreshold: routingConfidenceThreshold,
 	}
 	rows, rowsErr := ks.pg.Query(ctx, `
 		SELECT provider, encrypted_key
@@ -193,6 +294,10 @@ func (ks *KeyStore) ValidateAndGetWorkspace(ctx context.Context, apiKey string) 
 			workspaceCtx.ProviderKeys = providerKeys
 			if key, ok := providerKeys["openai"]; ok {
 				workspaceCtx.ProviderKey = key
+				// Pass OpenAI key to toxicity service for Moderation API calls
+				if workspaceCtx.GuardrailsToxicityEnabled {
+					workspaceCtx.OpenAIKeyForGuardrails = key
+				}
 			}
 			cw.HasProviderKey = true
 			cw.EncryptedKeys = encryptedKeys

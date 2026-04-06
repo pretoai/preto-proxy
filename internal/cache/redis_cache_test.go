@@ -152,19 +152,31 @@ func TestExactMatch_MaxEntrySize(t *testing.T) {
 func TestCacheKey_DeterministicHash(t *testing.T) {
 	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"temperature":0.7}`)
 
-	key1 := GenerateKey(body)
-	key2 := GenerateKey(body)
+	key1 := GenerateKey(42, body)
+	key2 := GenerateKey(42, body)
 
 	assert.Equal(t, key1, key2)
 	assert.Contains(t, key1, "cache:")
+}
+
+func TestCacheKey_DifferentWorkspace_DifferentKey(t *testing.T) {
+	body := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"temperature":0.7}`)
+
+	key1 := GenerateKey(100, body)
+	key2 := GenerateKey(200, body)
+
+	// Same prompt, different workspaces must produce different keys (BR-NEW-62)
+	assert.NotEqual(t, key1, key2)
+	assert.Contains(t, key1, "100")
+	assert.Contains(t, key2, "200")
 }
 
 func TestCacheKey_DifferentTemperature_DifferentKey(t *testing.T) {
 	body1 := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"temperature":0.7}`)
 	body2 := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"temperature":0.9}`)
 
-	key1 := GenerateKey(body1)
-	key2 := GenerateKey(body2)
+	key1 := GenerateKey(42, body1)
+	key2 := GenerateKey(42, body2)
 
 	assert.NotEqual(t, key1, key2)
 }
@@ -173,8 +185,8 @@ func TestCacheKey_DifferentModel_DifferentKey(t *testing.T) {
 	body1 := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}],"temperature":0.7}`)
 	body2 := []byte(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hello"}],"temperature":0.7}`)
 
-	key1 := GenerateKey(body1)
-	key2 := GenerateKey(body2)
+	key1 := GenerateKey(42, body1)
+	key2 := GenerateKey(42, body2)
 
 	assert.NotEqual(t, key1, key2)
 }
@@ -182,9 +194,9 @@ func TestCacheKey_DifferentModel_DifferentKey(t *testing.T) {
 func TestCacheKey_InvalidJSON_FallbackToBodyHash(t *testing.T) {
 	body := []byte(`not json at all`)
 
-	key := GenerateKey(body)
+	key := GenerateKey(42, body)
 	assert.Contains(t, key, "cache:")
-	assert.Len(t, key, 70) // "cache:" + 64 hex chars
+	assert.Contains(t, key, "42")
 }
 
 func TestExcludedModels_SkipCache(t *testing.T) {

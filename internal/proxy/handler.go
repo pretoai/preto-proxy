@@ -202,8 +202,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// WS7: Cache lookup — check for cached response before forwarding to upstream.
-	if h.cache != nil {
-		cacheKey := cache.GenerateKey(reqBody)
+	// Skip when caller sends X-Preto-Cache-Control: no-cache (BR-NEW-63).
+	if h.cache != nil && !isCacheBypass(r) {
+		cacheKey := cache.GenerateKey(workspaceCtx.WorkspaceID, reqBody)
 		result, cacheErr := h.cache.Get(cacheKey)
 		if cacheErr == nil && result.Hit {
 			w.Header().Set("X-Preto-Cache", "HIT")
@@ -622,9 +623,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// WS7: Store response in cache on miss (successful responses only)
+	// WS7: Store response in cache on miss (successful responses only).
+	// Still store even if the request bypassed the cache GET — ensures future requests are served from cache.
 	if h.cache != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		cacheKey := cache.GenerateKey(reqBody)
+		cacheKey := cache.GenerateKey(workspaceCtx.WorkspaceID, reqBody)
 		headers := make(map[string]string)
 		for k := range resp.Header {
 			headers[k] = resp.Header.Get(k)
@@ -862,6 +864,12 @@ func (h *Handler) handleDocumentMasking(
 
 	// Remove Content-Length — body size changed after masking; let chunked TE handle it
 	return modified, ocrRan
+}
+
+// isCacheBypass returns true when the caller has opted out of cache lookup for this request.
+// The bypassed request is still stored in cache on success so future requests can benefit.
+func isCacheBypass(r *http.Request) bool {
+	return r.Header.Get("X-Preto-Cache-Control") == "no-cache"
 }
 
 // replaceModelInBody rewrites the "model" field in a JSON request body.

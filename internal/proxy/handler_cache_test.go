@@ -139,7 +139,7 @@ func TestHandler_CacheHit_ZeroCost(t *testing.T) {
 
 	// Pre-populate cache for the exact request body
 	body := []byte(chatBody())
-	cacheKey := cache.GenerateKey(body)
+	cacheKey := cache.GenerateKey(1, body)
 	require.NoError(t, mc.Set(cacheKey, &cache.CachedResponse{
 		StatusCode: http.StatusOK,
 		Headers:    map[string]string{"Content-Type": "application/json"},
@@ -204,7 +204,7 @@ func TestHandler_CacheMiss_ForwardsToProvider(t *testing.T) {
 		"response body must come from the upstream provider")
 
 	// Verify the response was stored in cache for subsequent requests
-	cacheKey := cache.GenerateKey([]byte(chatBody()))
+	cacheKey := cache.GenerateKey(1, []byte(chatBody()))
 	result, err := mc.Get(cacheKey)
 	require.NoError(t, err)
 	assert.True(t, result.Hit, "response must be stored in cache after a miss")
@@ -225,7 +225,7 @@ func TestHandler_CacheHit_CorrectHeaders(t *testing.T) {
 	mc := newMockCacheStore()
 
 	body := []byte(chatBody())
-	cacheKey := cache.GenerateKey(body)
+	cacheKey := cache.GenerateKey(1, body)
 	require.NoError(t, mc.Set(cacheKey, &cache.CachedResponse{
 		StatusCode: http.StatusOK,
 		Headers: map[string]string{
