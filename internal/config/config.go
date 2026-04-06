@@ -23,6 +23,40 @@ type Config struct {
 	Encryption     EncryptionConfig     `mapstructure:"encryption"`
 	Pricing        PricingConfig        `mapstructure:"pricing"`
 	PII            PIIConfig            `mapstructure:"pii"`
+	Cache          CacheConfig          `mapstructure:"cache"`
+	ContentSafety  ContentSafetyConfig  `mapstructure:"content_safety"`
+}
+
+// CacheConfig controls the optional response cache backed by Redis.
+// The cache is disabled by default; individual workspaces can opt-in via
+// Settings → Response Cache once PRETO_CACHE_ENABLED=true is set on the proxy.
+type CacheConfig struct {
+	// Enabled controls whether the response cache is active at the proxy level.
+	Enabled bool `mapstructure:"enabled"`
+
+	// DefaultTTL is the default time-to-live for cached entries.
+	// Uses Go duration format: "1h", "30m", etc. Default: "1h".
+	DefaultTTL string `mapstructure:"default_ttl"`
+
+	// MaxEntryBytes is the maximum serialised response size stored in Redis.
+	// Responses larger than this are forwarded normally without caching.
+	// Default: 1048576 (1 MB).
+	MaxEntryBytes int64 `mapstructure:"max_entry_bytes"`
+}
+
+// ContentSafetyConfig controls how the proxy calls the internal guardrails scan endpoint.
+type ContentSafetyConfig struct {
+	// ScanEndpoint is the URL for the content safety scan.
+	// Example: "http://preto-api-internal/internal/guardrails/scan"
+	ScanEndpoint string `mapstructure:"scan_endpoint"`
+
+	// Timeout is the per-request timeout (default: 3s — faster than PII since it's synchronous)
+	Timeout time.Duration `mapstructure:"timeout"`
+
+	// Circuit breaker settings (same defaults as PIIConfig)
+	FailureThreshold int           `mapstructure:"failure_threshold"` // Default: 10
+	WindowDuration   time.Duration `mapstructure:"window_duration"`   // Default: 60s
+	OpenDuration     time.Duration `mapstructure:"open_duration"`     // Default: 5m
 }
 
 // PIIConfig controls how the proxy calls preto-api PII masking endpoints.

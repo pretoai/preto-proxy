@@ -10,6 +10,54 @@ import (
 	"go.uber.org/zap"
 )
 
+// RetriableStatus returns true for HTTP status codes that warrant a fallback attempt.
+// Covers provider overload (429), server errors (500, 502, 503, 504), and timeouts (524).
+func RetriableStatus(statusCode int) bool {
+	switch statusCode {
+	case 429, 500, 502, 503, 504, 524:
+		return true
+	default:
+		return false
+	}
+}
+
+// WorkspaceFallbackConfig holds a workspace-level explicit fallback chain.
+// Unlike the equivalence-based FallbackChain (which auto-detects cross-provider
+// equivalents), this allows operators to specify exact provider+model targets.
+type WorkspaceFallbackConfig struct {
+	Enabled    bool
+	MaxRetries int
+	CooldownMs int
+	Chain      []WorkspaceFallbackTarget
+}
+
+// WorkspaceFallbackTarget is a single entry in a workspace fallback chain.
+type WorkspaceFallbackTarget struct {
+	Provider string
+	Model    string
+	Priority int
+}
+
+// FallbackAttempt records the outcome of one fallback try.
+type FallbackAttempt struct {
+	Provider   string
+	Model      string
+	StatusCode int
+	Error      string
+	LatencyMs  int64
+}
+
+// WorkspaceFallbackResult is the outcome of executing a workspace fallback chain.
+type WorkspaceFallbackResult struct {
+	Succeeded        bool
+	FinalProvider    string
+	FinalModel       string
+	Attempts         []FallbackAttempt
+	ResponseBody     []byte
+	ResponseHeaders  map[string]string
+	ResponseStatus   int
+}
+
 // FallbackChain manages cross-provider fallback sequences.
 //
 // When a primary provider returns a retryable error (429, 500, 503),

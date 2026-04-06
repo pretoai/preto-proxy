@@ -38,6 +38,28 @@ type Metrics struct {
 	PIIMaskingDuration       *prometheus.HistogramVec // latency of ScanAndMask calls, by template
 	PIIOCRDuration           *prometheus.HistogramVec // latency of ExtractAndMask calls
 	PIICircuitBreakerState   *prometheus.GaugeVec     // 0=closed, 1=half-open, 2=open
+
+	// Gap 3.2: Budget enforcement
+	BudgetBlockedTotal *prometheus.CounterVec // requests blocked by budget enforcement
+
+	// Gap 3.2: Routing decisions
+	RoutingDecisionsTotal *prometheus.CounterVec // routing decisions made
+
+	// Gap 3.2: Fallback routing
+	FallbackAttemptsTotal *prometheus.CounterVec // fallback routing attempts
+
+	// Gap 3.2: Response cache
+	CacheOperationsTotal *prometheus.CounterVec  // cache hit/miss/set/flush
+	TTFBSeconds          *prometheus.HistogramVec // time to first byte for streaming
+
+	// Gap 3.2: Pricing registry health
+	PricingModelsTotal    prometheus.Gauge // number of models in pricing registry
+	PricingLoadTimestamp  prometheus.Gauge // unix timestamp of last successful registry load
+
+	// Gap 3.2: Content safety guardrails
+	ContentSafetyScansTotal   *prometheus.CounterVec  // toxicity + injection scans
+	ContentSafetyLatency      *prometheus.HistogramVec // scan latency by type
+	ContentSafetyCBState      *prometheus.GaugeVec     // circuit breaker state per endpoint
 }
 
 // NewMetrics creates and registers all metrics
@@ -189,6 +211,92 @@ func NewMetrics() *Metrics {
 				Help: "PII service circuit breaker state: 0=closed, 1=half-open, 2=open",
 			},
 			[]string{"endpoint"}, // "scan" or "document"
+		),
+
+		// Gap 3.2: Budget enforcement
+		BudgetBlockedTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "preto_budget_blocked_total",
+				Help: "Requests blocked by budget enforcement",
+			},
+			[]string{"enforcement_mode"},
+		),
+
+		// Gap 3.2: Routing decisions
+		RoutingDecisionsTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "preto_routing_decisions_total",
+				Help: "Routing decisions made",
+			},
+			[]string{"action", "reason"},
+		),
+
+		// Gap 3.2: Fallback routing
+		FallbackAttemptsTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "preto_fallback_attempts_total",
+				Help: "Fallback routing attempts",
+			},
+			[]string{"original_provider", "fallback_provider", "success"},
+		),
+
+		// Gap 3.2: Response cache
+		CacheOperationsTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "preto_cache_operations_total",
+				Help: "Cache operations (hit, miss, set, flush)",
+			},
+			[]string{"operation", "result"},
+		),
+
+		TTFBSeconds: promauto.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "preto_ttfb_seconds",
+				Help:    "Time to first byte for streaming requests",
+				Buckets: []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
+			},
+			[]string{"provider"},
+		),
+
+		// Gap 3.2: Pricing registry health
+		PricingModelsTotal: promauto.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "preto_pricing_models_total",
+				Help: "Number of models loaded in the pricing registry",
+			},
+		),
+
+		PricingLoadTimestamp: promauto.NewGauge(
+			prometheus.GaugeOpts{
+				Name: "preto_pricing_load_timestamp",
+				Help: "Unix timestamp of the last successful pricing registry load",
+			},
+		),
+
+		// Gap 3.2: Content safety guardrails
+		ContentSafetyScansTotal: promauto.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "preto_content_safety_scans_total",
+				Help: "Content safety scans performed (toxicity, injection)",
+			},
+			[]string{"type", "result"},
+		),
+
+		ContentSafetyLatency: promauto.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "preto_content_safety_latency_seconds",
+				Help:    "Content safety scan latency",
+				Buckets: []float64{0.01, 0.05, 0.1, 0.2, 0.5, 1},
+			},
+			[]string{"type"},
+		),
+
+		ContentSafetyCBState: promauto.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "preto_content_safety_circuit_breaker_state",
+				Help: "Content safety circuit breaker state: 0=closed, 1=half-open, 2=open",
+			},
+			[]string{"endpoint"},
 		),
 
 		// Pricing registry shadow discrepancy ratio

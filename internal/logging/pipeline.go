@@ -339,7 +339,8 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			ts_response_forwarded_ms,
 			request_headers_json,
 			response_headers_json,
-			prompt_content_original_encrypted
+			prompt_content_original_encrypted,
+			long_context_pricing_applied
 		)
 	`)
 
@@ -428,6 +429,7 @@ func (p *Pipeline) writeToClickHouse(batch []*models.RequestLog) error {
 			entry.RequestHeadersJSON,
 			entry.ResponseHeadersJSON,
 			entry.PromptContentOriginalEncrypted,
+			boolToUint8(entry.LongContextPricingApplied),
 		)
 
 		if err != nil {

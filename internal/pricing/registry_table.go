@@ -57,6 +57,10 @@ func (pt *PricingTable) Swap(resp *RegistryResponse) {
 			CharPricePerM:   e.CharPricePerM,
 			ContextWindow:   e.ContextWindow,
 			MaxOutputTokens: e.MaxOutputTokens,
+			// Context-length tiered pricing (Gemini models)
+			LongContextInputPricePerM:  e.LongContextInputPricePerM,
+			LongContextOutputPricePerM: e.LongContextOutputPricePerM,
+			LongContextThresholdTokens: e.LongContextThresholdTokens,
 		}
 		key := fmt.Sprintf("%s:%s", e.Provider, e.ModelName)
 		newModels[key] = entry
@@ -88,6 +92,11 @@ func (pt *PricingTable) Swap(resp *RegistryResponse) {
 	pt.etag = resp.ETag
 	pt.mu.Unlock()
 
+	// Emit Gap 3.2 metric: number of models loaded
+	if pt.metrics != nil && pt.metrics.PricingModelsTotal != nil {
+		pt.metrics.PricingModelsTotal.Set(float64(len(newModels)))
+	}
+
 	if pt.logger != nil {
 		pt.logger.Info("pricing registry swapped",
 			zap.Int("models", len(newModels)),
@@ -100,13 +109,30 @@ func (pt *PricingTable) Swap(resp *RegistryResponse) {
 
 // CalculateCost implements CostCalculatorBackend.
 func (pt *PricingTable) CalculateCost(provider, model string, inputTokens, outputTokens int) float64 {
+	cost, _ := pt.CalculateCostWithTiering(provider, model, inputTokens, outputTokens)
+	return cost
+}
+
+// CalculateCostWithTiering implements CostCalculatorBackend.
+// Returns the cost and whether long-context tiered pricing was applied.
+func (pt *PricingTable) CalculateCostWithTiering(provider, model string, inputTokens, outputTokens int) (float64, bool) {
 	pt.mu.RLock()
 	defer pt.mu.RUnlock()
 
-	if entry := pt.lookup(provider, model); entry != nil {
-		return calculateCost(entry.InputPricePerM, entry.OutputPricePerM, inputTokens, outputTokens)
+	entry := pt.lookup(provider, model)
+	if entry == nil {
+		return 0, false
 	}
-	return 0
+
+	// Check context-length tiered pricing: threshold is exclusive (> not >=)
+	if entry.LongContextThresholdTokens > 0 &&
+		inputTokens > entry.LongContextThresholdTokens &&
+		entry.LongContextInputPricePerM > 0 {
+		cost := calculateCost(entry.LongContextInputPricePerM, entry.LongContextOutputPricePerM, inputTokens, outputTokens)
+		return cost, true
+	}
+
+	return calculateCost(entry.InputPricePerM, entry.OutputPricePerM, inputTokens, outputTokens), false
 }
 
 // GetContextWindow implements CostCalculatorBackend.

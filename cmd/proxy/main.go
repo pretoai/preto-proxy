@@ -11,6 +11,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	"github.com/joho/godotenv"
 	"github.com/preto-ai/preto-proxy/internal/auth"
+	"github.com/preto-ai/preto-proxy/internal/cache"
 	"github.com/preto-ai/preto-proxy/internal/config"
 	"github.com/preto-ai/preto-proxy/internal/guardrails"
 	"github.com/preto-ai/preto-proxy/internal/health"
@@ -24,7 +25,7 @@ import (
 	"github.com/preto-ai/preto-proxy/internal/server"
 	"github.com/preto-ai/preto-proxy/pkg/clickhouse"
 	"github.com/preto-ai/preto-proxy/pkg/postgres"
-	"github.com/preto-ai/preto-proxy/pkg/redis"
+	pkgredis "github.com/preto-ai/preto-proxy/pkg/redis"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -100,7 +101,7 @@ func run() error {
 	defer chClient.Close()
 	logger.Info("connected to clickhouse")
 
-	redisClient, err := redis.New(ctx, cfg.Redis)
+	redisClient, err := pkgredis.New(ctx, cfg.Redis)
 	if err != nil {
 		return fmt.Errorf("failed to connect to redis: %w", err)
 	}
@@ -238,10 +239,52 @@ func run() error {
 	routingEngine := routing.NewEngine(customRuleLoader, logger)
 	logger.Info("routing engine initialized")
 
+	// Initialize fallback chain (Gap 4)
+	// Uses model equivalences loaded from defaultEquivalences() + Redis cooldown tracking.
+	// When a primary provider returns a retriable error, the chain selects the next
+	// available equivalent model from another provider, skipping those in cooldown.
+	fallbackChain := routing.NewFallbackChain(redisClient.Client(), logger)
+	logger.Info("fallback chain initialized")
+
 	// Initialize proxy handler with registry
 	proxyHandler := proxy.NewHandler(registry, loggingPipeline, planLimitsChecker, metrics, activePricingTable, routingEngine, logger)
 	// Attach crypto for encrypting original prompts in the request trace pipeline
 	proxyHandler.SetCrypto(crypto)
+	// Attach fallback chain for cross-provider failover (Gap 4)
+	proxyHandler.SetFallbackChain(fallbackChain)
+
+	// Initialize response cache (Gap 3: wire dead code path)
+	// Cache is opt-in: only active when PRETO_CACHE_ENABLED=true and the workspace
+	// has enabled it via Settings → Response Cache. Proxy continues normally if Redis
+	// is unavailable.
+	if cfg.Cache.Enabled {
+		cacheTTL := 1 * time.Hour
+		if cfg.Cache.DefaultTTL != "" {
+			if d, err := time.ParseDuration(cfg.Cache.DefaultTTL); err == nil {
+				cacheTTL = d
+			}
+		}
+		maxEntry := cfg.Cache.MaxEntryBytes
+		if maxEntry <= 0 {
+			maxEntry = 1 * 1024 * 1024 // 1 MB default
+		}
+		responseCache := cache.NewRedisCache(
+			redisClient.Client(),
+			&cache.Config{
+				Enabled:      true,
+				TTL:          cacheTTL,
+				MaxEntrySize: maxEntry,
+			},
+			logger,
+		)
+		proxyHandler.SetCache(responseCache)
+		logger.Info("response cache enabled",
+			zap.Duration("default_ttl", cacheTTL),
+			zap.Int64("max_entry_bytes", maxEntry),
+		)
+	} else {
+		logger.Info("response cache disabled (set PRETO_CACHE_ENABLED=true to enable)")
+	}
 
 	// Initialize PII client (Phase 3.1) — only if endpoints are configured
 	if cfg.PII.ScanEndpoint != "" {
@@ -263,6 +306,40 @@ func run() error {
 		)
 	} else {
 		logger.Info("PII client not configured (PII_SCAN_ENDPOINT not set)")
+	}
+
+	// Initialize content safety client (Gap 5) — only if endpoint is configured
+	if cfg.ContentSafety.ScanEndpoint != "" {
+		timeout := cfg.ContentSafety.Timeout
+		if timeout == 0 {
+			timeout = 3 * time.Second
+		}
+		threshold := cfg.ContentSafety.FailureThreshold
+		if threshold == 0 {
+			threshold = 10
+		}
+		window := cfg.ContentSafety.WindowDuration
+		if window == 0 {
+			window = 60 * time.Second
+		}
+		openDur := cfg.ContentSafety.OpenDuration
+		if openDur == 0 {
+			openDur = 5 * time.Minute
+		}
+		contentClient := guardrails.NewContentClient(
+			cfg.ContentSafety.ScanEndpoint,
+			timeout,
+			threshold,
+			window,
+			openDur,
+			logger,
+		)
+		proxyHandler.SetContentClient(contentClient)
+		logger.Info("content safety client initialized",
+			zap.String("scan_url", cfg.ContentSafety.ScanEndpoint),
+		)
+	} else {
+		logger.Info("content safety client not configured (CONTENT_SAFETY_SCAN_ENDPOINT not set)")
 	}
 
 	// Create router with all dependencies

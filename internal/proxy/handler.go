@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,7 +42,9 @@ type Handler struct {
 	cache            cache.Cache
 	masker           *guardrails.Masker
 	piiClient        *guardrails.PIIClient
+	contentClient    *guardrails.ContentClient
 	crypto           *auth.Crypto // for encrypting original prompt before PII masking
+	fallbackChain    *routing.FallbackChain
 }
 
 // NewHandler creates a new proxy handler
@@ -70,6 +73,23 @@ func NewHandler(
 // SetPIIClient attaches a PIIClient to the handler for Presidio-based masking.
 func (h *Handler) SetPIIClient(c *guardrails.PIIClient) {
 	h.piiClient = c
+}
+
+// SetContentClient attaches a ContentClient for toxicity and injection scanning.
+func (h *Handler) SetContentClient(c *guardrails.ContentClient) {
+	h.contentClient = c
+}
+
+// SetCache attaches a response cache to the handler.
+// When nil (default), caching is disabled and all requests are forwarded normally.
+func (h *Handler) SetCache(c cache.Cache) {
+	h.cache = c
+}
+
+// SetFallbackChain attaches a cross-provider fallback chain to the handler.
+// When nil (default), no automatic fallback is attempted on provider errors.
+func (h *Handler) SetFallbackChain(fc *routing.FallbackChain) {
+	h.fallbackChain = fc
 }
 
 // SetCrypto attaches the AES-256 crypto instance for encrypting original prompts
@@ -192,6 +212,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			w.WriteHeader(result.Response.StatusCode)
 			w.Write(result.Response.Body)
+			// Log cache hit with CacheHit=true and zero cost so analytics show it
+			if shouldLog {
+				hitMetadata := &logging.RequestMetadata{
+					RequestID:        requestUUID,
+					WorkspaceID:      workspaceCtx.WorkspaceID,
+					APIKeyID:         workspaceCtx.APIKeyID,
+					Provider:         provider.Name(),
+					ModelRequested:   result.Response.Model,
+					ModelUsed:        result.Response.Model,
+					HTTPStatus:       result.Response.StatusCode,
+					LatencyMs:        time.Since(startTime).Milliseconds(),
+					CacheHit:         true,
+					RequestTimestamp: startTime,
+				}
+				if h.pipeline != nil {
+					h.pipeline.Log(logging.CreateLogEntry(hitMetadata))
+				}
+			}
 			return
 		}
 	}
@@ -283,6 +321,63 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(mapping.Entries) > 0 {
 			reqBody = []byte(maskedBody)
 			maskMapping = mapping
+		}
+	}
+
+	// Gap 5: Content safety — toxicity + injection scanning.
+	// Runs after PII masking so the scan sees the masked text.
+	// In "enforce" mode a flagged prompt returns 403; in "observe" mode it logs and continues.
+	var guardrailCategories []string
+	if h.contentClient != nil && (workspaceCtx.GuardrailsToxicityEnabled || workspaceCtx.GuardrailsInjectionEnabled) {
+		var checks []string
+		if workspaceCtx.GuardrailsToxicityEnabled {
+			checks = append(checks, "toxicity")
+		}
+		if workspaceCtx.GuardrailsInjectionEnabled {
+			checks = append(checks, "injection")
+		}
+
+		// Extract the prompt text to scan
+		promptText := provider.ExtractPromptContent(reqBody)
+		if promptText == "" {
+			promptText = string(reqBody)
+		}
+
+		scanCtx, scanCancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer scanCancel()
+
+		scanResult, scanErr := h.contentClient.Scan(scanCtx, guardrails.ContentScanRequest{
+			WorkspaceID:   workspaceCtx.WorkspaceID,
+			Text:          promptText,
+			Checks:        checks,
+			BlockedTopics: workspaceCtx.BlockedTopics,
+			OpenAIAPIKey:  workspaceCtx.OpenAIKeyForGuardrails,
+		})
+		if scanErr != nil {
+			h.logger.Warn("content safety scan error, continuing",
+				zap.Error(scanErr),
+				zap.Int64("workspace_id", workspaceCtx.WorkspaceID),
+			)
+		} else if scanResult.Flagged {
+			guardrailCategories = scanResult.Categories
+			h.logger.Info("content safety flagged",
+				zap.Strings("categories", guardrailCategories),
+				zap.String("request_id", requestID),
+				zap.String("mode", workspaceCtx.GuardrailsMode),
+			)
+			if workspaceCtx.GuardrailsMode == "enforce" {
+				catStr := strings.Join(guardrailCategories, ",")
+				w.Header().Set("X-Preto-Guardrail-Status", "blocked")
+				w.Header().Set("X-Preto-Guardrail-Categories", catStr)
+				http.Error(w,
+					fmt.Sprintf(`{"error":{"code":"content_policy_violation","message":"Request blocked by content safety guardrails","categories":%q}}`, catStr),
+					http.StatusForbidden,
+				)
+				return
+			}
+			// Observe mode: set headers but continue
+			w.Header().Set("X-Preto-Guardrail-Status", "flagged")
+			w.Header().Set("X-Preto-Guardrail-Categories", strings.Join(guardrailCategories, ","))
 		}
 	}
 
@@ -482,6 +577,51 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tsUpstreamReceivedMs := float64(time.Since(startTime).Milliseconds())
 	respHeadersJSON := CaptureResponseHeaders(resp)
 
+	// Gap 4: Cross-provider fallback on retriable errors.
+	// If the upstream returned a retriable status (429, 5xx) and a FallbackChain is
+	// configured, attempt the request on an equivalent model from another provider.
+	var fallbackUsed bool
+	var fallbackProvider, fallbackModel string
+	if h.fallbackChain != nil && routing.RetriableStatus(resp.StatusCode) {
+		fallbacks := h.fallbackChain.GetFallbacks(r.Context(), provider.Name(), modelName)
+		for _, fb := range fallbacks {
+			fbProvider, resolveErr := h.registry.Get(fb.Provider)
+			if resolveErr != nil {
+				continue // provider not registered, skip
+			}
+			// Build fallback request with the target model substituted
+			fbReqBody := replaceModelInBody(reqBody, fb.Model)
+			fbReq, fbErr := buildUpstreamRequest(r, fbProvider, fbReqBody, workspaceCtx)
+			if fbErr != nil {
+				continue
+			}
+			fbResp, fbErr := doWithRetry(fbProvider.HTTPClient(), fbReq, fbReqBody, h.logger)
+			if fbErr != nil {
+				h.fallbackChain.MarkProviderFailed(r.Context(), fb.Provider)
+				continue
+			}
+			fbBody, fbErr := io.ReadAll(fbResp.Body)
+			fbResp.Body.Close()
+			if fbErr != nil || routing.RetriableStatus(fbResp.StatusCode) {
+				h.fallbackChain.MarkProviderFailed(r.Context(), fb.Provider)
+				continue
+			}
+			// Fallback succeeded — replace response
+			resp = fbResp
+			respBody = fbBody
+			fallbackUsed = true
+			fallbackProvider = fb.Provider
+			fallbackModel = fb.Model
+			h.logger.Info("fallback succeeded",
+				zap.String("original_provider", provider.Name()),
+				zap.String("fallback_provider", fb.Provider),
+				zap.String("fallback_model", fb.Model),
+				zap.String("request_id", requestID),
+			)
+			break
+		}
+	}
+
 	// WS7: Store response in cache on miss (successful responses only)
 	if h.cache != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		cacheKey := cache.GenerateKey(reqBody)
@@ -547,14 +687,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	)
 
 	// Settle budget: adjust estimated → actual cost async
-	if estimatedCostUSD > 0 {
-		wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
-		actualCost := h.pricingTable.CalculateCost(
+	usage := provider.ExtractUsage(resp.StatusCode, respBody)
+	var actualCost float64
+	var longContextApplied bool
+	if h.pricingTable != nil {
+		actualCost, longContextApplied = h.pricingTable.CalculateCostWithTiering(
 			provider.Name(),
 			modelName,
-			int(provider.ExtractUsage(resp.StatusCode, respBody).InputTokens),
-			int(provider.ExtractUsage(resp.StatusCode, respBody).OutputTokens),
+			int(usage.InputTokens),
+			int(usage.OutputTokens),
 		)
+	}
+	if estimatedCostUSD > 0 {
+		wsID := fmt.Sprintf("%d", workspaceCtx.WorkspaceID)
 		go func() {
 			settleCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -603,6 +748,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			metadata.RoutingReason = routingDecision.Reason
 			metadata.RoutingConfidence = routingDecision.Confidence
 
+			// Gap 4: Fallback routing metadata
+			if fallbackUsed {
+				metadata.FallbackUsed = true
+				metadata.FallbackProvider = fallbackProvider
+				metadata.FallbackModel = fallbackModel
+				metadata.OriginalProvider = provider.Name()
+			}
+
 			// Enrich with PII detection (Phase 3.1)
 			if len(piiEntitiesDetected) > 0 {
 				metadata.PIIDetectedCount = len(piiEntitiesDetected)
@@ -622,6 +775,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					metadata.InputCharacters = charProvider.ExtractCharacterCount(reqBody)
 				}
 			}
+
+			// Gap 3.2: Gemini long-context tiered pricing flag
+			metadata.LongContextPricingApplied = longContextApplied
 
 			// Phase 2: Context window utilization
 			if h.pricingTable != nil && metadata.PromptTokens > 0 {
@@ -706,4 +862,55 @@ func (h *Handler) handleDocumentMasking(
 
 	// Remove Content-Length — body size changed after masking; let chunked TE handle it
 	return modified, ocrRan
+}
+
+// replaceModelInBody rewrites the "model" field in a JSON request body.
+// Used by the fallback path to substitute the target model before retrying.
+// Returns the original body unchanged if JSON parsing fails.
+func replaceModelInBody(body []byte, model string) []byte {
+	var payload map[string]interface{}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return body // not JSON, return as-is
+	}
+	if _, hasModel := payload["model"]; hasModel {
+		payload["model"] = model
+		if out, err := json.Marshal(payload); err == nil {
+			return out
+		}
+	}
+	return body
+}
+
+// buildUpstreamRequest constructs an HTTP request for the fallback provider,
+// copying headers from the original request and injecting auth for the target provider.
+func buildUpstreamRequest(r *http.Request, provider Provider, body []byte, wsCtx *models.WorkspaceContext) (*http.Request, error) {
+	upstreamPath := provider.RewritePath(r.URL.Path)
+	params := r.URL.Query()
+	if qmod, ok := provider.(UpstreamQueryModifier); ok {
+		params = qmod.ModifyUpstreamQuery(upstreamPath, params)
+	}
+	targetURL := &url.URL{
+		Scheme:   provider.BaseURL().Scheme,
+		Host:     provider.BaseURL().Host,
+		Path:     upstreamPath,
+		RawQuery: params.Encode(),
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+
+	for key, values := range r.Header {
+		for _, value := range values {
+			req.Header.Add(key, value)
+		}
+	}
+
+	sanitizer := NewHeaderSanitizer(provider)
+	if _, err := sanitizer.SanitizeAndInject(req, wsCtx); err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }

@@ -89,6 +89,9 @@ type RequestLog struct {
 	// Gemini thinking tokens (tracked separately; already included in CompletionTokens)
 	ThinkingTokens int
 
+	// Gap 3.2: Gemini context-length tiered pricing
+	LongContextPricingApplied bool
+
 	// Request Trace: per-stage timestamps (ms relative to request start; 0.0 = stage skipped)
 	TSAuthCompletedMs        float64
 	TSPIIMaskingStartedMs    float64

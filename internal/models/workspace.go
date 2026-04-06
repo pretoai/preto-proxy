@@ -61,4 +61,20 @@ type WorkspaceContext struct {
 	// DocumentPIIMaskingEnabled — image OCR + masking before forwarding to LLM.
 	// When true, base64 image content blocks are replaced with masked extracted text.
 	DocumentPIIMaskingEnabled bool
+
+	// GuardrailsToxicityEnabled — run toxicity detection via OpenAI Moderation API.
+	GuardrailsToxicityEnabled bool
+
+	// GuardrailsInjectionEnabled — run prompt injection detection via regex patterns.
+	GuardrailsInjectionEnabled bool
+
+	// GuardrailsMode — "observe" (log only) or "enforce" (block on flag).
+	// Defaults to "observe" when empty.
+	GuardrailsMode string
+
+	// BlockedTopics — custom topics for injection service to flag.
+	BlockedTopics []string
+
+	// OpenAIKeyForGuardrails — the workspace's stored OpenAI key sent to preto-api for toxicity checks.
+	OpenAIKeyForGuardrails string
 }

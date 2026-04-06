@@ -8,6 +8,9 @@ import "time"
 // single nil-assignment with no call-site changes.
 type CostCalculatorBackend interface {
 	CalculateCost(provider, model string, inputTokens, outputTokens int) float64
+	// CalculateCostWithTiering returns the cost and whether long-context tiered pricing
+	// was applied (i.e. input exceeded the provider's long-context threshold).
+	CalculateCostWithTiering(provider, model string, inputTokens, outputTokens int) (cost float64, longContextApplied bool)
 	GetContextWindow(provider, model string) int
 	CalculateCharacterCost(provider, model string, characters int) float64
 }
@@ -23,6 +26,13 @@ type RegistryEntry struct {
 	CharPricePerM   float64
 	ContextWindow   int
 	MaxOutputTokens int
+
+	// Context-length tiered pricing (Gemini 2.5 Pro/Flash and future models).
+	// When LongContextThresholdTokens > 0 and inputTokens > threshold,
+	// LongContextInputPricePerM and LongContextOutputPricePerM are used instead.
+	LongContextInputPricePerM  float64
+	LongContextOutputPricePerM float64
+	LongContextThresholdTokens int
 }
 
 // RegistryResponse is the wire format returned by GET /internal/pricing-registry.
@@ -49,6 +59,11 @@ type RegistryEntryJSON struct {
 	CharPricePerM   float64 `json:"char_price_per_m"`
 	ContextWindow   int     `json:"context_window"`
 	MaxOutputTokens int     `json:"max_output_tokens"`
+
+	// Context-length tiered pricing (populated for Gemini models by pricing_sync.py).
+	LongContextInputPricePerM  float64 `json:"long_context_input_cost_per_m"`
+	LongContextOutputPricePerM float64 `json:"long_context_output_cost_per_m"`
+	LongContextThresholdTokens int     `json:"long_context_threshold_tokens"`
 }
 
 // RegistryDefaultJSON is the wire format for provider and global default pricing.

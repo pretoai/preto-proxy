@@ -73,6 +73,7 @@ type RequestMetadata struct {
 	FallbackUsed     bool
 	OriginalProvider string
 	FallbackProvider string
+	FallbackModel    string
 
 	// PII — Phase 3.1 enrichment
 	PIIDetectedCount     int
@@ -92,6 +93,9 @@ type RequestMetadata struct {
 
 	// Gemini thinking tokens (tracked separately; already included in CompletionTokens)
 	ThinkingTokens int
+
+	// Gap 3.2: Gemini context-length tiered pricing
+	LongContextPricingApplied bool
 
 	// Request Trace: per-stage timestamps (ms relative to request start; 0.0 = stage skipped)
 	TSAuthCompletedMs        float64

@@ -186,6 +186,42 @@ func (t *Table) CalculateCost(provider, modelName string, inputTokens, outputTok
 	return 0
 }
 
+// CalculateCostWithTiering implements CostCalculatorBackend.
+// Returns the cost and whether long-context tiered pricing was applied.
+func (t *Table) CalculateCostWithTiering(provider, modelName string, inputTokens, outputTokens int) (float64, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+
+	// Step 1: exact match
+	key := fmt.Sprintf("%s:%s", provider, modelName)
+	if pricing, ok := t.models[key]; ok {
+		if pricing.LongContextThresholdTokens > 0 &&
+			inputTokens > pricing.LongContextThresholdTokens &&
+			pricing.LongContextInputPricePerM > 0 {
+			return calculateCost(pricing.LongContextInputPricePerM, pricing.LongContextOutputPricePerM, inputTokens, outputTokens), true
+		}
+		return calculateCostTiered(pricing, inputTokens, outputTokens), false
+	}
+
+	// Step 2: normalized match
+	normalized := normalizeModelName(provider, modelName)
+	if normalized != modelName {
+		normalizedKey := fmt.Sprintf("%s:%s", provider, normalized)
+		if pricing, ok := t.models[normalizedKey]; ok {
+			if pricing.LongContextThresholdTokens > 0 &&
+				inputTokens > pricing.LongContextThresholdTokens &&
+				pricing.LongContextInputPricePerM > 0 {
+				return calculateCost(pricing.LongContextInputPricePerM, pricing.LongContextOutputPricePerM, inputTokens, outputTokens), true
+			}
+			return calculateCostTiered(pricing, inputTokens, outputTokens), false
+		}
+	}
+
+	// Fallback steps: no tiering possible
+	cost := t.CalculateCost(provider, modelName, inputTokens, outputTokens)
+	return cost, false
+}
+
 // calculateCost is a helper to calculate cost from pricing and tokens
 func calculateCost(inputPricePerM, outputPricePerM float64, inputTokens, outputTokens int) float64 {
 	inputCost := (float64(inputTokens) / 1_000_000.0) * inputPricePerM

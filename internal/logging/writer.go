@@ -115,8 +115,9 @@ func CreateLogEntry(metadata *RequestMetadata) *models.RequestLog {
 		DocumentOCRPerformed: metadata.DocumentOCRPerformed,
 		InputCharacters:       metadata.InputCharacters,
 		AgentRunID:            metadata.AgentRunID,
-		ContextUtilizationPct: metadata.ContextUtilizationPct,
-		ThinkingTokens:        metadata.ThinkingTokens,
+		ContextUtilizationPct:     metadata.ContextUtilizationPct,
+		ThinkingTokens:            metadata.ThinkingTokens,
+		LongContextPricingApplied: metadata.LongContextPricingApplied,
 
 		// Request Trace fields
 		TSAuthCompletedMs:              metadata.TSAuthCompletedMs,

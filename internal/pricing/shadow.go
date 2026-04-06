@@ -60,6 +60,15 @@ func (sc *ShadowCalculator) CalculateCost(provider, model string, inputTokens, o
 	return legacyCost
 }
 
+// CalculateCostWithTiering implements CostCalculatorBackend.
+func (sc *ShadowCalculator) CalculateCostWithTiering(provider, model string, inputTokens, outputTokens int) (float64, bool) {
+	if sc.legacy == nil {
+		return sc.registry.CalculateCostWithTiering(provider, model, inputTokens, outputTokens)
+	}
+	// Phase C: legacy is authoritative
+	return sc.legacy.CalculateCostWithTiering(provider, model, inputTokens, outputTokens)
+}
+
 // GetContextWindow implements CostCalculatorBackend.
 func (sc *ShadowCalculator) GetContextWindow(provider, model string) int {
 	if sc.legacy == nil {
