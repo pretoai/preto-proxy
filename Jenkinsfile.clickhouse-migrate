@@ -1,0 +1,228 @@
+// Jenkins pipeline: apply ClickHouse migrations via AWS SSM.
+//
+// Parameters:
+//   ENV        — target environment (dev | production)
+//   MIGRATION  — migration to apply: "all" or a specific number like "014"
+//
+// The pipeline discovers the ClickHouse EC2 instance by tag Name=preto-{env_prefix}-clickhouse,
+// base64-encodes the SQL file, and executes it via SSM AWS-RunShellScript.
+//
+// Prerequisites on the Jenkins agent:
+//   - AWS CLI configured (IAM role or credentials with ec2:DescribeInstances,
+//     ssm:SendCommand, ssm:GetCommandInvocation, ssm:ListCommandInvocations)
+//   - Slack credential: 'slack-jenkins'
+
+pipeline {
+  agent any
+
+  environment {
+    AWS_REGION   = 'us-east-1'
+    SLACK_CHANNEL = '#jenkins-build'
+    // Migration files live in preto-proxy/migrations/clickhouse/ relative to repo root.
+    MIGRATIONS_DIR = 'preto-proxy/migrations/clickhouse'
+  }
+
+  parameters {
+    choice(
+      name: 'ENV',
+      choices: ['dev', 'production'],
+      description: 'Target environment'
+    )
+    choice(
+      name: 'MIGRATION',
+      choices: [
+        'all',
+        '003', '004', '005', '006', '007', '008', '009', '010',
+        '011', '012', '013', '014', '015', '016', '017'
+      ],
+      description: 'Migration to apply. "all" runs 003→017 in sequence.'
+    )
+  }
+
+  options {
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+    timeout(time: 30, unit: 'MINUTES')
+    ansiColor('xterm')
+    timestamps()
+  }
+
+  stages {
+    stage('Notify Start') {
+      steps {
+        slackSend(
+          channel: env.SLACK_CHANNEL,
+          tokenCredentialId: 'slack-jenkins',
+          botUser: true,
+          color: '#439FE0',
+          message: ":database: *ClickHouse Migration Started*\n" +
+                   ">*Environment:* `${params.ENV}`\n" +
+                   ">*Migration:* `${params.MIGRATION}`\n" +
+                   ">*Triggered by:* ${currentBuild.getBuildCauses()[0].shortDescription}\n" +
+                   ">*Build:* <${BUILD_URL}|View in Jenkins>"
+        )
+      }
+    }
+
+    stage('Resolve Instance') {
+      steps {
+        script {
+          def envPrefix = params.ENV == 'production' ? 'prod' : params.ENV
+          def instanceName = "preto-${envPrefix}-clickhouse"
+          env.CH_INSTANCE_NAME = instanceName
+
+          def instanceId = sh(
+            script: """
+              aws ec2 describe-instances \
+                --filters "Name=tag:Name,Values=${instanceName}" \
+                          "Name=instance-state-name,Values=running" \
+                --query "Reservations[0].Instances[0].InstanceId" \
+                --output text --region ${AWS_REGION}
+            """,
+            returnStdout: true
+          ).trim()
+
+          if (!instanceId || instanceId == 'None') {
+            error("No running ClickHouse instance found with tag Name=${instanceName}")
+          }
+
+          env.CH_INSTANCE_ID = instanceId
+          echo "Target: ${instanceName} (${instanceId})"
+        }
+      }
+    }
+
+    stage('Apply Migrations') {
+      steps {
+        script {
+          def allMigrations = [
+            '003', '004', '005', '006', '007', '008', '009', '010',
+            '011', '012', '013', '014', '015', '016', '017'
+          ]
+
+          def fileMap = [
+            '003': '003_add_routing_columns.sql',
+            '004': '004_recreate_metrics_hourly.sql',
+            '005': '005_agent_run_summary.sql',
+            '006': '006_add_guardrail_columns.sql',
+            '007': '007_add_thinking_tokens.sql',
+            '008': '008_phase31_pii_audit.sql',
+            '009': '009_request_trace.sql',
+            '010': '010_add_long_context_pricing.sql',
+            '011': '011_add_cache_hit.sql',
+            '012': '012_add_fallback_columns.sql',
+            '013': '013_pii_metrics.sql',
+            '014': '014_developer_columns.sql',
+            '015': '015_dev_session_summary.sql',
+            '016': '016_dev_additional_columns.sql',
+            '017': '017_recreate_dev_session_summary.sql',
+          ]
+
+          def toRun = params.MIGRATION == 'all' ? allMigrations : [params.MIGRATION]
+
+          for (def migration in toRun) {
+            def sqlFile = fileMap[migration]
+            if (!sqlFile) {
+              error("Unknown migration number: ${migration}")
+            }
+
+            def sqlPath = "${MIGRATIONS_DIR}/${sqlFile}"
+            echo "=== Applying migration ${migration}: ${sqlFile} ==="
+
+            sh """
+              set -e
+              INSTANCE_ID="${env.CH_INSTANCE_ID}"
+              SCHEMA_B64=\$(base64 < "${sqlPath}")
+
+              CMD_ID=\$(aws ssm send-command \
+                --instance-ids "\$INSTANCE_ID" \
+                --document-name "AWS-RunShellScript" \
+                --parameters "commands=[\\"echo \$SCHEMA_B64 | base64 -d > /tmp/ch_migration.sql && clickhouse-client --query 'CREATE DATABASE IF NOT EXISTS preto_analytics' && clickhouse-client -d preto_analytics --multiquery < /tmp/ch_migration.sql && echo DONE\\"]" \
+                --region ${AWS_REGION} \
+                --query "Command.CommandId" --output text)
+
+              echo "  SSM command: \$CMD_ID"
+              aws ssm wait command-executed \
+                --command-id "\$CMD_ID" \
+                --instance-id "\$INSTANCE_ID" \
+                --region ${AWS_REGION}
+
+              echo "--- stdout ---"
+              aws ssm get-command-invocation \
+                --command-id "\$CMD_ID" \
+                --instance-id "\$INSTANCE_ID" \
+                --region ${AWS_REGION} \
+                --query 'StandardOutputContent' --output text
+
+              STDERR=\$(aws ssm get-command-invocation \
+                --command-id "\$CMD_ID" \
+                --instance-id "\$INSTANCE_ID" \
+                --region ${AWS_REGION} \
+                --query 'StandardErrorContent' --output text)
+
+              if [ -n "\$STDERR" ]; then
+                echo "--- stderr ---"
+                echo "\$STDERR"
+              fi
+
+              echo "<<< Migration ${migration} complete"
+            """
+          }
+        }
+      }
+    }
+
+    stage('Verify') {
+      steps {
+        sh """
+          set -e
+          INSTANCE_ID="${env.CH_INSTANCE_ID}"
+
+          CMD_ID=\$(aws ssm send-command \
+            --instance-ids "\$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --parameters 'commands=["clickhouse-client -d preto_analytics --query \\"SELECT count() FROM system.tables WHERE database = '\''preto_analytics'\''\\\" 2>&1"]' \
+            --region ${AWS_REGION} \
+            --query "Command.CommandId" --output text)
+
+          aws ssm wait command-executed \
+            --command-id "\$CMD_ID" --instance-id "\$INSTANCE_ID" --region ${AWS_REGION}
+
+          TABLE_COUNT=\$(aws ssm get-command-invocation \
+            --command-id "\$CMD_ID" --instance-id "\$INSTANCE_ID" \
+            --region ${AWS_REGION} --query 'StandardOutputContent' --output text | tr -d '[:space:]')
+
+          echo "preto_analytics table count: \$TABLE_COUNT"
+        """
+      }
+    }
+  }
+
+  post {
+    success {
+      slackSend(
+        channel: env.SLACK_CHANNEL,
+        tokenCredentialId: 'slack-jenkins',
+        botUser: true,
+        color: 'good',
+        message: ":white_check_mark: *ClickHouse Migration Succeeded*\n" +
+                 ">*Environment:* `${params.ENV}` (${env.CH_INSTANCE_NAME})\n" +
+                 ">*Migration:* `${params.MIGRATION}`\n" +
+                 ">*Duration:* ${currentBuild.durationString.replace(' and counting', '')}\n" +
+                 ">*Build:* <${BUILD_URL}|View in Jenkins>"
+      )
+    }
+    failure {
+      slackSend(
+        channel: env.SLACK_CHANNEL,
+        tokenCredentialId: 'slack-jenkins',
+        botUser: true,
+        color: 'danger',
+        message: ":x: *ClickHouse Migration Failed*\n" +
+                 ">*Environment:* `${params.ENV}` (${env.CH_INSTANCE_NAME ?: 'unknown'})\n" +
+                 ">*Migration:* `${params.MIGRATION}`\n" +
+                 ">*Failed stage:* ${env.STAGE_NAME}\n" +
+                 ">*Build:* <${BUILD_URL}console|View Console Log>"
+      )
+    }
+  }
+}

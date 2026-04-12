@@ -25,7 +25,7 @@
 
 CREATE MATERIALIZED VIEW IF NOT EXISTS agent_run_summary
 ENGINE = AggregatingMergeTree()
-PARTITION BY toYYYYMM(minState(timestamp))
+PARTITION BY tuple()
 ORDER BY (workspace_id, agent_run_id)
 AS SELECT
     workspace_id,

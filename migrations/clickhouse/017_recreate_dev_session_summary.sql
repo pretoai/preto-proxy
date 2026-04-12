@@ -43,7 +43,7 @@ DROP TABLE IF EXISTS dev_session_summary;
 
 CREATE MATERIALIZED VIEW dev_session_summary
 ENGINE = AggregatingMergeTree()
-PARTITION BY toYYYYMM(minState(timestamp))
+PARTITION BY tuple()
 ORDER BY (workspace_id, tool_name, session_id)
 POPULATE
 AS SELECT
