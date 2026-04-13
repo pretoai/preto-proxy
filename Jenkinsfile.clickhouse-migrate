@@ -210,10 +210,13 @@ pipeline {
           INSTANCE_ID="${env.CH_INSTANCE_ID}"
           CH_PASS_FLAG=\$([ -n "${env.CH_PASS}" ] && echo "--password ${env.CH_PASS}" || echo "")
 
+          # Base64-encode the query to avoid double-quote escaping inside SSM --parameters
+          QUERY_B64=\$(printf '%s' "SELECT count() FROM system.tables WHERE database = 'preto_analytics'" | base64 -w 0)
+
           CMD_ID=\$(aws ssm send-command \
             --instance-ids "\$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\\"clickhouse-client \$CH_PASS_FLAG -d preto_analytics --query \\"SELECT count() FROM system.tables WHERE database = 'preto_analytics'\\" 2>&1\\"]" \
+            --parameters "commands=[\\"echo \$QUERY_B64 | base64 -d | clickhouse-client \$CH_PASS_FLAG -d preto_analytics 2>&1\\"]" \
             --region ${AWS_REGION} \
             --query "Command.CommandId" --output text)
 
