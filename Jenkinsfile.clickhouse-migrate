@@ -49,17 +49,23 @@ pipeline {
   stages {
     stage('Notify Start') {
       steps {
-        slackSend(
-          channel: env.SLACK_CHANNEL,
-          tokenCredentialId: 'slack-jenkins',
-          botUser: true,
-          color: '#439FE0',
-          message: ":database: *ClickHouse Migration Started*\n" +
-                   ">*Environment:* `${params.ENV}`\n" +
-                   ">*Migration:* `${params.MIGRATION}`\n" +
-                   ">*Triggered by:* ${currentBuild.getBuildCauses()[0].shortDescription}\n" +
-                   ">*Build:* <${BUILD_URL}|View in Jenkins>"
-        )
+        script {
+          try {
+            slackSend(
+              channel: env.SLACK_CHANNEL,
+              tokenCredentialId: 'slack-jenkins',
+              botUser: true,
+              color: '#439FE0',
+              message: ":database: *ClickHouse Migration Started*\n" +
+                       ">*Environment:* `${params.ENV}`\n" +
+                       ">*Migration:* `${params.MIGRATION}`\n" +
+                       ">*Triggered by:* ${currentBuild.getBuildCauses()[0].shortDescription}\n" +
+                       ">*Build:* <${BUILD_URL}|View in Jenkins>"
+            )
+          } catch (e) {
+            echo "Slack notification skipped: ${e.message}"
+          }
+        }
       }
     }
 
@@ -199,30 +205,42 @@ pipeline {
 
   post {
     success {
-      slackSend(
-        channel: env.SLACK_CHANNEL,
-        tokenCredentialId: 'slack-jenkins',
-        botUser: true,
-        color: 'good',
-        message: ":white_check_mark: *ClickHouse Migration Succeeded*\n" +
-                 ">*Environment:* `${params.ENV}` (${env.CH_INSTANCE_NAME})\n" +
-                 ">*Migration:* `${params.MIGRATION}`\n" +
-                 ">*Duration:* ${currentBuild.durationString.replace(' and counting', '')}\n" +
-                 ">*Build:* <${BUILD_URL}|View in Jenkins>"
-      )
+      script {
+        try {
+          slackSend(
+            channel: env.SLACK_CHANNEL,
+            tokenCredentialId: 'slack-jenkins',
+            botUser: true,
+            color: 'good',
+            message: ":white_check_mark: *ClickHouse Migration Succeeded*\n" +
+                     ">*Environment:* `${params.ENV}` (${env.CH_INSTANCE_NAME})\n" +
+                     ">*Migration:* `${params.MIGRATION}`\n" +
+                     ">*Duration:* ${currentBuild.durationString.replace(' and counting', '')}\n" +
+                     ">*Build:* <${BUILD_URL}|View in Jenkins>"
+          )
+        } catch (e) {
+          echo "Slack notification skipped: ${e.message}"
+        }
+      }
     }
     failure {
-      slackSend(
-        channel: env.SLACK_CHANNEL,
-        tokenCredentialId: 'slack-jenkins',
-        botUser: true,
-        color: 'danger',
-        message: ":x: *ClickHouse Migration Failed*\n" +
-                 ">*Environment:* `${params.ENV}` (${env.CH_INSTANCE_NAME ?: 'unknown'})\n" +
-                 ">*Migration:* `${params.MIGRATION}`\n" +
-                 ">*Failed stage:* ${env.STAGE_NAME}\n" +
-                 ">*Build:* <${BUILD_URL}console|View Console Log>"
-      )
+      script {
+        try {
+          slackSend(
+            channel: env.SLACK_CHANNEL,
+            tokenCredentialId: 'slack-jenkins',
+            botUser: true,
+            color: 'danger',
+            message: ":x: *ClickHouse Migration Failed*\n" +
+                     ">*Environment:* `${params.ENV}` (${env.CH_INSTANCE_NAME ?: 'unknown'})\n" +
+                     ">*Migration:* `${params.MIGRATION}`\n" +
+                     ">*Failed stage:* ${env.STAGE_NAME}\n" +
+                     ">*Build:* <${BUILD_URL}console|View Console Log>"
+          )
+        } catch (e) {
+          echo "Slack notification skipped: ${e.message}"
+        }
+      }
     }
   }
 }
