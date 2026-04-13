@@ -18,8 +18,12 @@
 -- internal/logging/pipeline.go so no further code changes are needed.
 
 -- Step 1: Drop dependent materialized views first (they source from llm_requests)
-DROP VIEW IF EXISTS llm_metrics_hourly;
+-- llm_metrics_hourly_mv is a MATERIALIZED VIEW that writes into the llm_metrics_hourly table.
+-- llm_metrics_daily is also a MATERIALIZED VIEW (inline ENGINE style).
+-- llm_metrics_hourly itself is a SummingMergeTree TABLE — requires DROP TABLE, not DROP VIEW.
+DROP VIEW IF EXISTS llm_metrics_hourly_mv;
 DROP VIEW IF EXISTS llm_metrics_daily;
+DROP TABLE IF EXISTS llm_metrics_hourly;
 
 -- Step 2: Drop old tables
 DROP TABLE IF EXISTS llm_requests;
