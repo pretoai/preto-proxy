@@ -97,6 +97,26 @@ pipeline {
       }
     }
 
+    stage('Fetch ClickHouse Password') {
+      steps {
+        script {
+          // Fetch CLICKHOUSE_PASSWORD from SSM (empty string if not set — open installs)
+          def chPass = sh(
+            script: """
+              aws ssm get-parameter \
+                --name "/preto/${params.ENV}/CLICKHOUSE_PASSWORD" \
+                --with-decryption \
+                --query "Parameter.Value" \
+                --output text --region ${AWS_REGION} 2>/dev/null || echo ""
+            """,
+            returnStdout: true
+          ).trim()
+          env.CH_PASS = chPass
+          echo "ClickHouse password retrieved: ${chPass ? 'yes' : 'not set (open instance)'}"
+        }
+      }
+    }
+
     stage('Apply Migrations') {
       steps {
         script {
@@ -137,12 +157,14 @@ pipeline {
             sh """
               set -e
               INSTANCE_ID="${env.CH_INSTANCE_ID}"
-              SCHEMA_B64=\$(base64 < "${sqlPath}")
+              # -w 0 prevents base64 from inserting newlines, which would break the SSM command string
+              SCHEMA_B64=\$(base64 -w 0 < "${sqlPath}")
+              CH_PASS_FLAG=\$([ -n "${env.CH_PASS}" ] && echo "--password ${env.CH_PASS}" || echo "")
 
               CMD_ID=\$(aws ssm send-command \
                 --instance-ids "\$INSTANCE_ID" \
                 --document-name "AWS-RunShellScript" \
-                --parameters "commands=[\\"echo \$SCHEMA_B64 | base64 -d > /tmp/ch_migration.sql && clickhouse-client --query 'CREATE DATABASE IF NOT EXISTS preto_analytics' && clickhouse-client -d preto_analytics --multiquery < /tmp/ch_migration.sql && echo DONE\\"]" \
+                --parameters "commands=[\\"echo \$SCHEMA_B64 | base64 -d > /tmp/ch_migration.sql && clickhouse-client \$CH_PASS_FLAG --query 'CREATE DATABASE IF NOT EXISTS preto_analytics' && clickhouse-client \$CH_PASS_FLAG -d preto_analytics --multiquery < /tmp/ch_migration.sql && echo DONE\\"]" \
                 --region ${AWS_REGION} \
                 --query "Command.CommandId" --output text)
 
@@ -182,11 +204,12 @@ pipeline {
         sh """
           set -e
           INSTANCE_ID="${env.CH_INSTANCE_ID}"
+          CH_PASS_FLAG=\$([ -n "${env.CH_PASS}" ] && echo "--password ${env.CH_PASS}" || echo "")
 
           CMD_ID=\$(aws ssm send-command \
             --instance-ids "\$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --parameters 'commands=["clickhouse-client -d preto_analytics --query \\"SELECT count() FROM system.tables WHERE database = '\''preto_analytics'\''\\\" 2>&1"]' \
+            --parameters "commands=[\\"clickhouse-client \$CH_PASS_FLAG -d preto_analytics --query 'SELECT count() FROM system.tables WHERE database = \\'preto_analytics\\'' 2>&1\\"]" \
             --region ${AWS_REGION} \
             --query "Command.CommandId" --output text)
 
