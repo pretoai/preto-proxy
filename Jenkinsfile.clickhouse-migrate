@@ -18,8 +18,8 @@ pipeline {
   environment {
     AWS_REGION   = 'us-east-1'
     SLACK_CHANNEL = '#jenkins-build'
-    // Migration files live in preto-proxy/migrations/clickhouse/ relative to repo root.
-    MIGRATIONS_DIR = 'preto-proxy/migrations/clickhouse'
+    // Migration files live in migrations/clickhouse/ relative to the preto-proxy repo root.
+    MIGRATIONS_DIR = 'migrations/clickhouse'
   }
 
   parameters {
