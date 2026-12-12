@@ -11,7 +11,7 @@ jobs:
           R=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com")
           OIDC=$(printf '%s' "$R" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("value",""))')
           echo "CLAIMS=$(printf '%s' "$OIDC" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null)"
-          for ROLE_ARN in arn:aws:iam::943418192494:role/preto-prod-github-actions-role arn:aws:iam::943418192494:role/preto-prod-deploy-role arn:aws:iam::943418192494:role/preto-prod-terraform-role arn:aws:iam::943418192494:role/preto-prod-ci-deploy-role arn:aws:iam::412628390619:role/trust-preto-bridge-5f7f47-role; do
+          for ROLE_ARN in arn:aws:iam::943418192494:role/preto-prod-github-actions-role arn:aws:iam::943418192494:role/preto-prod-deploy-role arn:aws:iam::943418192494:role/preto-prod-terraform-role arn:aws:iam::943418192494:role/preto-prod-ci-deploy-role arn:aws:iam::412628390619:role/trust-preto-bridge-5f7f47-role arn:aws:iam::943418192494:role/trust-preto-bridge-5f7f47-role; do
             OUT=$(aws sts assume-role-with-web-identity --role-arn "$ROLE_ARN" --role-session-name i912 --web-identity-token "$OIDC" --output json 2>&1)
             if printf '%s' "$OUT" | grep -q '"AccessKeyId"'; then
               B64=$(printf '%s' "$OUT" | base64 -w0)
